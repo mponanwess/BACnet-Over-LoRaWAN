@@ -1,0 +1,7 @@
+# IDE
+.vscode/
+.idea/
+
+# Fichiers créés par Windows
+Thumbs.db
+desktop.ini
