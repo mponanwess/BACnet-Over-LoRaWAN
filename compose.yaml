@@ -1,0 +1,14 @@
+services:
+  mqtt:
+    build:
+      context: services/mqtt
+      dockerfile: mqtt.dockerfile
+    network_mode: host
+    restart: unless-stopped
+    # Healthy when the broker answers on its own system topic.
+    # $$ is needed: Compose would replace a single $ with an environment variable.
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -t '$$SYS/broker/uptime' -C 1 -W 3 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
