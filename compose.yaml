@@ -39,6 +39,28 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Builds the LoRaWAN frames from the values, within the airtime budget
+  orchestrator:
+    build:
+      context: .
+      dockerfile: services/orchestrator/orchestrator.dockerfile
+      args: *build-args
+    environment:
+      MQTT_HOST: mqtt
+      BUDGET_MS_PER_DAY: "30000"   # TTN fair use: 30 s of uplink airtime per day
+      AGING_FRAMES: "2"            # priority +1 every 2 frames sent without the value
+      GATHER_QUIET_MS: "500"       # a frame goes after 500 ms without a new value,
+      GATHER_MAX_S: "5"            # or 5 s after the first value waiting, or when full
+      TX_TIMEOUT_S: "30"
+      STATE_FILE: /var/lib/bridge/state.bin
+    volumes:
+      - orchestrator-state:/var/lib/bridge
+    networks: [bus]
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Simulated BACnet controller, started only with --profile dev
   bacnet-sim:
     profiles: [dev]
@@ -110,4 +132,5 @@ networks:
         - subnet: 172.30.0.0/24
 
 volumes:
+  orchestrator-state:
   bacnet-sim-files:
