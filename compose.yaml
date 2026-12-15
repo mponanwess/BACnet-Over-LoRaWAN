@@ -57,6 +57,24 @@ services:
         ipv4_address: 172.30.0.10
     restart: unless-stopped
 
+  # Simulated radio: plays lora-modem over MQTT, started only with --profile dev
+  lora-sim:
+    profiles: [dev]
+    build:
+      context: .
+      dockerfile: dev/lora-sim/lora-sim.dockerfile
+      args: *build-args
+    environment:
+      LORA_SIM_DR: "0"             # 0 = SF12, 51 bytes ... 5 = SF7, 222 bytes
+      LORA_SIM_FAIL_EVERY: "0"     # refuse 1 frame out of N for duty cycle, 0 = never
+      LORA_SIM_JOIN_DELAY_S: "5"
+      MQTT_HOST: mqtt
+    networks: [bus]
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    restart: unless-stopped
+
   # bacnet-stack command-line tools, on the simulator network
   bacnet-tools:
     profiles: [tools]
