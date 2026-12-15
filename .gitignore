@@ -5,3 +5,6 @@
 # Fichiers créés par Windows
 Thumbs.db
 desktop.ini
+
+# Local configuration, may hold secrets
+.env

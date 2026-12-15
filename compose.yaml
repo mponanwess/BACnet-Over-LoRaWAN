@@ -21,6 +21,24 @@ services:
       timeout: 5s
       retries: 3
 
+  # Reads the BACnet controller and publishes its values on MQTT
+  bacnet-client:
+    build:
+      context: .
+      dockerfile: services/bacnet-client/bacnet-client.dockerfile
+      args: *build-args
+    # BACnet/IP needs broadcasts and COV notifications sent to the bridge's address
+    network_mode: host
+    # Not required: without .env, the service stops with a clear message
+    # instead of blocking every docker compose command
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      mqtt:
+        condition: service_healthy
+    restart: unless-stopped
+
   # Simulated BACnet controller, started only with --profile dev
   bacnet-sim:
     profiles: [dev]
