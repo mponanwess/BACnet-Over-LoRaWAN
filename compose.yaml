@@ -91,6 +91,14 @@ services:
       args: *build-args
     command: ["ctest", "--test-dir", "build", "--output-on-failure"]
 
+  # Tests of the TTN decoder: docker compose run --rm decoder-tests
+  decoder-tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: tests/decoder/decoder-tests.dockerfile
+    command: ["node", "--test", "tests/decoder/test_decoder.js"]
+
 networks:
   # Internal bus between the services
   bus:
