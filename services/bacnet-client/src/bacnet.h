@@ -2,8 +2,9 @@
  * bacnet.h - BACnet side of bacnet-client, built on bacnet-stack.
  *
  * The bridge is a BACnet device of its own. It identifies the controller at
- * the configured address, discovers its objects, then reads their watched
- * properties in cycles. Only the values that changed are reported.
+ * the configured address, discovers its objects, subscribes to them by COV
+ * when they allow it, and reads the other watched properties in cycles.
+ * Only the values that changed are reported.
  */
 #ifndef BRIDGE_BACNET_H
 #define BRIDGE_BACNET_H
@@ -75,7 +76,7 @@ void bacnet_pause(bool paused);
 /* Publishes every value again during the next reads. */
 void bacnet_refresh(void);
 
-/* Closes the BACnet/IP socket. */
+/* Cancels the COV subscriptions, then closes the BACnet/IP socket. */
 void bacnet_shutdown(void);
 
 #endif /* BRIDGE_BACNET_H */

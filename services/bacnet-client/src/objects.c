@@ -13,6 +13,7 @@ static const BACNET_PROPERTY_ID Value_Properties[] = {
     PROP_STATUS_FLAGS,
 };
 
+/* The Schedule object is not in the COV table of the standard */
 static const BACNET_PROPERTY_ID Schedule_Properties[] = {
     PROP_PRESENT_VALUE,
     PROP_STATUS_FLAGS,
@@ -23,9 +24,14 @@ static const BACNET_PROPERTY_ID Schedule_Properties[] = {
 static struct watched_object Objects[OBJECTS_MAX];
 static size_t Object_Count;
 
-/* Watched properties of an object type; none for the other types. */
+/*
+ * Watched properties of an object type, none for the other types.
+ * cov_capable tells whether the type reports these properties by COV.
+ */
 static size_t properties_of(
-    BACNET_OBJECT_TYPE type, const BACNET_PROPERTY_ID **properties)
+    BACNET_OBJECT_TYPE type,
+    const BACNET_PROPERTY_ID **properties,
+    bool *cov_capable)
 {
     switch (type) {
         case OBJECT_ANALOG_INPUT:
@@ -51,12 +57,15 @@ static size_t properties_of(
         case OBJECT_DATETIME_PATTERN_VALUE:
         case OBJECT_LOOP:
             *properties = Value_Properties;
+            *cov_capable = true;
             return ARRAY_LEN(Value_Properties);
         case OBJECT_SCHEDULE:
             *properties = Schedule_Properties;
+            *cov_capable = false;
             return ARRAY_LEN(Schedule_Properties);
         default:
             *properties = NULL;
+            *cov_capable = false;
             return 0;
     }
 }
@@ -83,10 +92,11 @@ void objects_clear(void)
     Object_Count = 0;
 }
 
-bool objects_add(BACNET_OBJECT_TYPE type, uint32_t instance)
+bool objects_add(BACNET_OBJECT_TYPE type, uint32_t instance, bool use_cov)
 {
     struct watched_object *object;
     const BACNET_PROPERTY_ID *properties = NULL;
+    bool cov_capable = false;
     size_t count;
     size_t i;
 
@@ -97,12 +107,13 @@ bool objects_add(BACNET_OBJECT_TYPE type, uint32_t instance)
     memset(object, 0, sizeof(*object));
     object->type = type;
     object->instance = instance;
-    count = properties_of(type, &properties);
+    count = properties_of(type, &properties, &cov_capable);
     for (i = 0; (i < count) && (i < OBJECT_PROPERTIES_MAX); i++) {
         object->properties[i].id = properties[i];
         object->properties[i].enabled = true;
     }
     object->property_count = (uint8_t)i;
+    object->cov = (use_cov && cov_capable) ? COV_PENDING : COV_NONE;
     return true;
 }
 
@@ -127,9 +138,63 @@ size_t objects_watched_count(void)
     return count;
 }
 
+size_t objects_polled_count(void)
+{
+    size_t count = 0;
+    size_t i;
+    uint8_t p;
+
+    for (i = 0; i < Object_Count; i++) {
+        for (p = 0; p < Objects[i].property_count; p++) {
+            if (Objects[i].properties[p].enabled &&
+                !Objects[i].properties[p].covered) {
+                count++;
+            }
+        }
+    }
+    return count;
+}
+
 struct watched_object *objects_table(void)
 {
     return Objects;
+}
+
+struct watched_object *objects_find(BACNET_OBJECT_TYPE type, uint32_t instance)
+{
+    size_t i;
+
+    for (i = 0; i < Object_Count; i++) {
+        if ((Objects[i].type == type) && (Objects[i].instance == instance)) {
+            return &Objects[i];
+        }
+    }
+    return NULL;
+}
+
+struct watched_property *objects_find_property(
+    struct watched_object *object, BACNET_PROPERTY_ID id)
+{
+    uint8_t p;
+
+    for (p = 0; p < object->property_count; p++) {
+        if (object->properties[p].id == id) {
+            return &object->properties[p];
+        }
+    }
+    return NULL;
+}
+
+void objects_set_covered(struct watched_object *object, bool covered)
+{
+    uint8_t p;
+
+    for (p = 0; p < object->property_count; p++) {
+        if ((object->properties[p].id == PROP_PRESENT_VALUE) ||
+            (object->properties[p].id == PROP_STATUS_FLAGS)) {
+            object->properties[p].covered = covered;
+        }
+    }
 }
 
 bool objects_value_changed(

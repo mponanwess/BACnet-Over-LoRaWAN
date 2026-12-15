@@ -14,6 +14,7 @@
 #define DEFAULT_CONTROLLER_PORT 47808UL
 #define DEFAULT_POLL_PERIOD_S 10UL
 #define DEFAULT_REFRESH_PERIOD_S 900UL
+#define DEFAULT_COV_LIFETIME_S 600UL
 #define DEFAULT_MQTT_PORT 1883UL
 
 /* Copies a required text variable into dst. */
@@ -133,6 +134,13 @@ bool config_load(struct config *cfg)
             "REFRESH_PERIOD_S", 1, 604800, true, DEFAULT_REFRESH_PERIOD_S,
             &number)) {
         cfg->refresh_period_s = (uint32_t)number;
+    } else {
+        ok = false;
+    }
+    if (read_number(
+            "COV_LIFETIME_S", 0, 86400, true, DEFAULT_COV_LIFETIME_S,
+            &number)) {
+        cfg->cov_lifetime_s = (uint32_t)number;
     } else {
         ok = false;
     }

@@ -15,6 +15,7 @@ struct config {
     uint16_t controller_port;
     uint32_t poll_period_s; /* time between the starts of two read cycles */
     uint32_t refresh_period_s; /* every value is published again */
+    uint32_t cov_lifetime_s; /* COV subscription lifetime, 0: no COV */
     char mqtt_host[CONFIG_TEXT_MAX];
     uint16_t mqtt_port;
 };
