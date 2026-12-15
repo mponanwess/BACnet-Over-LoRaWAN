@@ -9,10 +9,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "bacnet/bactext.h"
+#include "bacnet/bacdef.h"
 
 #define DEFAULT_CONTROLLER_PORT 47808UL
-#define DEFAULT_READ_PERIOD_S 10UL
+#define DEFAULT_POLL_PERIOD_S 10UL
+#define DEFAULT_REFRESH_PERIOD_S 900UL
 #define DEFAULT_MQTT_PORT 1883UL
 
 /* Copies a required text variable into dst. */
@@ -84,57 +85,6 @@ static bool read_number(
     return true;
 }
 
-/* Reads an object written as "type,instance", for example "analog-value,1". */
-static bool read_object(
-    const char *name, BACNET_OBJECT_TYPE *type, uint32_t *instance)
-{
-    char text[CONFIG_TEXT_MAX];
-    char *comma;
-    uint32_t found = 0;
-    unsigned long number = 0;
-
-    if (!read_text(name, text, sizeof(text))) {
-        return false;
-    }
-    comma = strchr(text, ',');
-    if (!comma) {
-        fprintf(stderr, "config: %s must look like analog-value,1\n", name);
-        return false;
-    }
-    *comma = '\0';
-    if (!bactext_object_type_strtol(text, &found)) {
-        fprintf(stderr, "config: %s: unknown object type '%s'\n", name, text);
-        return false;
-    }
-    /* 4194303 is the wildcard instance, not a valid object instance */
-    if (!parse_number(comma + 1, 0, BACNET_MAX_INSTANCE - 1, &number)) {
-        fprintf(
-            stderr, "config: %s: instance must be between 0 and %lu\n", name,
-            (unsigned long)(BACNET_MAX_INSTANCE - 1));
-        return false;
-    }
-    *type = (BACNET_OBJECT_TYPE)found;
-    *instance = (uint32_t)number;
-    return true;
-}
-
-/* Reads a property name, for example "present-value". */
-static bool read_property(const char *name, BACNET_PROPERTY_ID *property)
-{
-    char text[CONFIG_TEXT_MAX];
-    uint32_t found = 0;
-
-    if (!read_text(name, text, sizeof(text))) {
-        return false;
-    }
-    if (!bactext_property_strtol(text, &found)) {
-        fprintf(stderr, "config: %s: unknown property '%s'\n", name, text);
-        return false;
-    }
-    *property = (BACNET_PROPERTY_ID)found;
-    return true;
-}
-
 bool config_load(struct config *cfg)
 {
     char iface[CONFIG_TEXT_MAX];
@@ -173,17 +123,16 @@ bool config_load(struct config *cfg)
     } else {
         ok = false;
     }
-    if (!read_object(
-            "READ_OBJECT", &cfg->read_object_type,
-            &cfg->read_object_instance)) {
-        ok = false;
-    }
-    if (!read_property("READ_PROPERTY", &cfg->read_property)) {
+    if (read_number(
+            "POLL_PERIOD_S", 1, 86400, true, DEFAULT_POLL_PERIOD_S, &number)) {
+        cfg->poll_period_s = (uint32_t)number;
+    } else {
         ok = false;
     }
     if (read_number(
-            "READ_PERIOD_S", 1, 86400, true, DEFAULT_READ_PERIOD_S, &number)) {
-        cfg->read_period_s = (uint32_t)number;
+            "REFRESH_PERIOD_S", 1, 604800, true, DEFAULT_REFRESH_PERIOD_S,
+            &number)) {
+        cfg->refresh_period_s = (uint32_t)number;
     } else {
         ok = false;
     }

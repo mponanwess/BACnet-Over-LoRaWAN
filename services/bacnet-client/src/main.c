@@ -38,6 +38,11 @@ static void on_value(const struct bacnet_value *value)
     mqtt_publish_value(value);
 }
 
+static void on_objects(const struct bacnet_object_list *list)
+{
+    mqtt_publish_objects(list);
+}
+
 static void on_status(const struct client_status *status)
 {
     mqtt_publish_status(status);
@@ -66,12 +71,18 @@ int main(void)
     if (!mqtt_init(&cfg)) {
         return EXIT_FAILURE;
     }
-    if (!bacnet_init(&cfg, on_value, on_status)) {
+    if (!bacnet_init(&cfg, on_value, on_objects, on_status)) {
         mqtt_shutdown();
         return EXIT_FAILURE;
     }
 
     while (!Stop_Requested) {
+        /* read the controller only while the values can be published */
+        bacnet_pause(!mqtt_connected());
+        if (mqtt_take_connection_event()) {
+            /* values read during the outage were lost: publish them all */
+            bacnet_refresh();
+        }
         bacnet_task(monotonic_ms());
         mqtt_task(monotonic_ms());
     }

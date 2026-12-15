@@ -1,8 +1,8 @@
 /*
  * mqtt.c - MQTT side of bacnet-client, built on libmosquitto and cJSON.
  *
- * The broker has no persistence: after each reconnection, the last state is
- * published again. If bacnet-client dies, the broker publishes the last will,
+ * The broker has no persistence: after each reconnection, the last object
+ * list and the last state are published again. If bacnet-client dies, the broker publishes the last will,
  * which is the offline state.
  */
 #include "mqtt.h"
@@ -14,6 +14,7 @@
 #include <mosquitto.h>
 
 #define TOPIC_VALUES "bridge/values"
+#define TOPIC_OBJECTS "bridge/bacnet/objects"
 #define TOPIC_STATUS "bridge/bacnet/status"
 #define CLIENT_ID "bridge-bacnet-client"
 #define KEEPALIVE_S 30
@@ -24,9 +25,12 @@
 static const struct config *Config;
 static struct mosquitto *Client;
 static bool Connected;
+static bool Connection_Event; /* set by each connection, cleared when read */
 static bool Down_Logged;
 static uint64_t Next_Reconnect_ms;
-static char *Last_Status; /* JSON, published again after a reconnection */
+/* JSON messages published again after a reconnection */
+static char *Last_Objects;
+static char *Last_Status;
 
 /* Value bytes in hexadecimal: two characters per byte. */
 static char Hex_Buf[(2 * MAX_APDU) + 1];
@@ -100,10 +104,14 @@ static void on_connect(struct mosquitto *client, void *userdata, int rc)
         return;
     }
     Connected = true;
+    Connection_Event = true;
     Down_Logged = false;
     printf(
         "mqtt: connected to %s:%u\n", Config->mqtt_host,
         (unsigned)Config->mqtt_port);
+    if (Last_Objects) {
+        publish(TOPIC_OBJECTS, Last_Objects, true);
+    }
     if (Last_Status) {
         publish(TOPIC_STATUS, Last_Status, true);
     }
@@ -181,6 +189,19 @@ void mqtt_task(uint64_t now_ms)
     }
 }
 
+bool mqtt_connected(void)
+{
+    return Connected;
+}
+
+bool mqtt_take_connection_event(void)
+{
+    bool event = Connection_Event;
+
+    Connection_Event = false;
+    return event;
+}
+
 void mqtt_publish_value(const struct bacnet_value *value)
 {
     static const char digits[] = "0123456789ABCDEF";
@@ -236,6 +257,52 @@ void mqtt_publish_value(const struct bacnet_value *value)
     }
 }
 
+void mqtt_publish_objects(const struct bacnet_object_list *list)
+{
+    cJSON *root = cJSON_CreateObject();
+    cJSON *objects = cJSON_CreateArray();
+    cJSON *pair;
+    char *json;
+    size_t i;
+
+    if (!root || !objects) {
+        cJSON_Delete(root);
+        cJSON_Delete(objects);
+        return;
+    }
+    for (i = 0; i < list->count; i++) {
+        pair = cJSON_CreateArray();
+        if (!pair) {
+            break;
+        }
+        cJSON_AddItemToArray(
+            pair, cJSON_CreateNumber((double)list->objects[i].type));
+        cJSON_AddItemToArray(
+            pair, cJSON_CreateNumber((double)list->objects[i].instance));
+        cJSON_AddItemToArray(objects, pair);
+    }
+    cJSON_AddNumberToObject(root, "device", (double)list->device);
+    if (list->revision_known) {
+        cJSON_AddNumberToObject(root, "revision", (double)list->revision);
+    } else {
+        cJSON_AddNullToObject(root, "revision");
+    }
+    cJSON_AddNumberToObject(root, "count", (double)list->count);
+    cJSON_AddItemToObject(root, "objects", objects);
+
+    json = cJSON_PrintUnformatted(root);
+    cJSON_Delete(root);
+    if (!json) {
+        return;
+    }
+    cJSON_free(Last_Objects);
+    Last_Objects = json;
+    printf(
+        "objects: device %lu, %lu objects\n", (unsigned long)list->device,
+        (unsigned long)list->count);
+    publish(TOPIC_OBJECTS, json, true);
+}
+
 void mqtt_publish_status(const struct client_status *status)
 {
     char *json = status_json(status);
@@ -268,4 +335,6 @@ void mqtt_shutdown(void)
     mosquitto_lib_cleanup();
     cJSON_free(Last_Status);
     Last_Status = NULL;
+    cJSON_free(Last_Objects);
+    Last_Objects = NULL;
 }

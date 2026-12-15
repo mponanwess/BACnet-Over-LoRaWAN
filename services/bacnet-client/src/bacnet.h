@@ -2,7 +2,8 @@
  * bacnet.h - BACnet side of bacnet-client, built on bacnet-stack.
  *
  * The bridge is a BACnet device of its own. It identifies the controller at
- * the configured address, then reads the configured property periodically.
+ * the configured address, discovers its objects, then reads their watched
+ * properties in cycles. Only the values that changed are reported.
  */
 #ifndef BRIDGE_BACNET_H
 #define BRIDGE_BACNET_H
@@ -15,6 +16,7 @@
 #include "bacnet/bacenum.h"
 
 #include "config.h"
+#include "objects.h"
 
 /* A property value read from the controller. */
 struct bacnet_value {
@@ -27,6 +29,15 @@ struct bacnet_value {
     size_t data_len;
     const char *text; /* human-readable value for debugging, or NULL */
     uint64_t t_ms; /* monotonic time of the answer */
+};
+
+/* Objects found in the controller's Object_List. */
+struct bacnet_object_list {
+    uint32_t device; /* controller device instance */
+    bool revision_known; /* false if the controller has no Database_Revision */
+    uint32_t revision;
+    size_t count;
+    const struct watched_object *objects;
 };
 
 /* State of bacnet-client, published on the status topic. */
@@ -45,16 +56,24 @@ struct client_status {
 };
 
 typedef void (*bacnet_value_cb)(const struct bacnet_value *value);
+typedef void (*bacnet_objects_cb)(const struct bacnet_object_list *list);
 typedef void (*bacnet_status_cb)(const struct client_status *status);
 
 /* Sets up the device object, the service handlers and BACnet/IP. */
 bool bacnet_init(
     const struct config *cfg,
     bacnet_value_cb on_value,
+    bacnet_objects_cb on_objects,
     bacnet_status_cb on_status);
 
 /* Waits up to 100 ms for a BACnet packet, then runs the requests. */
 void bacnet_task(uint64_t now_ms);
+
+/* While paused, no new request is sent; the bridge still answers Who-Is. */
+void bacnet_pause(bool paused);
+
+/* Publishes every value again during the next reads. */
+void bacnet_refresh(void);
 
 /* Closes the BACnet/IP socket. */
 void bacnet_shutdown(void);

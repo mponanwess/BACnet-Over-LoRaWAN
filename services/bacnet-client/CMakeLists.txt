@@ -25,6 +25,7 @@ add_executable(bacnet-client
     src/main.c
     src/config.c
     src/bacnet.c
+    src/objects.c
     src/mqtt.c)
 
 set_target_properties(bacnet-client PROPERTIES

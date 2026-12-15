@@ -7,19 +7,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "bacnet/bacdef.h"
-#include "bacnet/bacenum.h"
-
 #define CONFIG_TEXT_MAX 128
 
 struct config {
-    uint32_t bridge_device_instance;     /* the bridge's own BACnet device */
+    uint32_t bridge_device_instance; /* the bridge's own BACnet device */
     char controller_ip[CONFIG_TEXT_MAX];
     uint16_t controller_port;
-    BACNET_OBJECT_TYPE read_object_type; /* first version: one property */
-    uint32_t read_object_instance;
-    BACNET_PROPERTY_ID read_property;
-    uint32_t read_period_s;
+    uint32_t poll_period_s; /* time between the starts of two read cycles */
+    uint32_t refresh_period_s; /* every value is published again */
     char mqtt_host[CONFIG_TEXT_MAX];
     uint16_t mqtt_port;
 };
