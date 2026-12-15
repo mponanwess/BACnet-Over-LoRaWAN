@@ -64,6 +64,15 @@ services:
     entrypoint: []
     networks: [bacnet-sim]
 
+  # Unit tests of the bridge library: docker compose run --rm bridge-tests
+  bridge-tests:
+    profiles: [test]
+    build:
+      context: .
+      dockerfile: tests/bridge/bridge-tests.dockerfile
+      args: *build-args
+    command: ["ctest", "--test-dir", "build", "--output-on-failure"]
+
 networks:
   # Internal bus between the services
   bus:
