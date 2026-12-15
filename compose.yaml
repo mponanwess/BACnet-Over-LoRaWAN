@@ -3,7 +3,10 @@ services:
     build:
       context: services/mqtt
       dockerfile: mqtt.dockerfile
-    network_mode: host
+    networks: [bus]
+    # Published on the loopback only: reachable by bacnet-client, which runs on the host network
+    ports:
+      - "127.0.0.1:1883:1883"
     restart: unless-stopped
     # Healthy when the broker answers on its own system topic.
     # $$ is needed: Compose would replace a single $ with an environment variable.
@@ -12,3 +15,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 3
+
+networks:
+  # Internal bus between the services
+  bus:
