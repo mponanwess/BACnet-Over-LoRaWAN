@@ -1,3 +1,8 @@
+# Base images shared by the C services, pinned by the digest of their multi-architecture index
+x-build-args: &build-args
+  DEBIAN_BUILD: debian:trixie@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+  DEBIAN_RUNTIME: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+
 services:
   mqtt:
     build:
@@ -16,6 +21,40 @@ services:
       timeout: 5s
       retries: 3
 
+  # Simulated BACnet controller, started only with --profile dev
+  bacnet-sim:
+    profiles: [dev]
+    image: bacnet-sim:dev
+    build:
+      context: .
+      dockerfile: dev/bacnet-sim/bacnet-sim.dockerfile
+      args: *build-args
+    command: ["260001", "simulated-controller"]
+    # A terminal makes the output line-buffered, so the startup list of objects reaches the logs
+    tty: true
+    volumes:
+      - bacnet-sim-files:/var/lib/bacnet-sim/files
+    networks:
+      bacnet-sim:
+        ipv4_address: 172.30.0.10
+    restart: unless-stopped
+
+  # bacnet-stack command-line tools, on the simulator network
+  bacnet-tools:
+    profiles: [tools]
+    image: bacnet-sim:dev
+    entrypoint: []
+    networks: [bacnet-sim]
+
 networks:
   # Internal bus between the services
   bus:
+  bacnet-sim:
+    driver_opts:
+      com.docker.network.bridge.name: br-bacnet-sim
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+volumes:
+  bacnet-sim-files:

@@ -1,0 +1,3 @@
+# Keep the build context small: Docker only needs the sources
+.git
+/build
