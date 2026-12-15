@@ -1,5 +1,5 @@
 # One executable per test file, each run by ctest.
-set(BRIDGE_TESTS airtime frame queue priority budget persistence)
+set(BRIDGE_TESTS airtime frame queue priority budget persistence gather)
 
 foreach(name IN LISTS BRIDGE_TESTS)
     add_executable(test_${name} test_${name}.c)

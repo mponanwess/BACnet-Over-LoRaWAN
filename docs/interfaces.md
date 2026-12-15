@@ -94,6 +94,7 @@ En cas d'échec, `sent` vaut `false` et `error` donne la raison : radio occupée
 
 - **Une trame à la fois.** L'orchestrateur attend le compte rendu avant d'envoyer la trame suivante, au plus 30 secondes.
 - **La trame est construite au dernier moment,** d'après le `max_payload` courant.
+- **L'orchestrateur regroupe les valeurs avant d'envoyer.** Une trame part quand elle est pleine, quand aucune nouvelle valeur n'est arrivée depuis 500 ms, ou au plus tard 5 secondes après la première valeur en attente. Une rafale de valeurs remplit ainsi ses trames, et un changement isolé n'attend que le silence.
 - **L'orchestrateur calcule le temps d'antenne** de chaque trame, avec la formule de Semtech, et tient le budget.
 - **L'orchestrateur garde une session MQTT persistante.** S'il redémarre, le broker lui remet les valeurs publiées entre-temps.
 

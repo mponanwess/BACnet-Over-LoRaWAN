@@ -16,7 +16,7 @@ static uint8_t Fport;
 
 void setUp(void)
 {
-    struct bridge_config cfg = { 3000U, 2, NULL, NULL };
+    struct bridge_config cfg = { 3000U, 2, 0, 0, NULL, NULL };
 
     bridge_init(&B, &cfg, 0);
 }

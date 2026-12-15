@@ -14,6 +14,9 @@ struct bridge_entry *history_entry(
 /* policy.c: order of the values waiting, by priority then by age */
 size_t policy_order(struct bridge *b);
 
+/* policy.c: true when the values have gathered enough to send a frame */
+bool policy_ready(const struct bridge *b, uint64_t now_ms, size_t limit);
+
 /* encode.c: one value of a frame */
 uint8_t encode_age(uint64_t now_ms, uint64_t change_ms);
 size_t encode_record(

@@ -13,7 +13,7 @@ static const struct bridge_radio RADIO_ONE_RECORD = { 7, 125, 12 };
 
 void setUp(void)
 {
-    struct bridge_config cfg = { 86400000U, 2, NULL, NULL };
+    struct bridge_config cfg = { 86400000U, 2, 0, 0, NULL, NULL };
 
     bridge_init(&B, &cfg, 0);
 }

@@ -23,7 +23,7 @@ void bridge_init(
 }
 
 enum bridge_result bridge_on_value(
-    struct bridge *b, const struct bridge_value *value)
+    struct bridge *b, const struct bridge_value *value, uint64_t now_ms)
 {
     struct bridge_entry *entry;
     uint32_t crc;
@@ -61,7 +61,9 @@ enum bridge_result bridge_on_value(
     if (!entry->pending) {
         entry->pending = true;
         entry->pending_seq = b->next_seq++;
+        entry->queued_ms = now_ms;
     }
+    b->last_value_ms = now_ms;
     return BRIDGE_QUEUED;
 }
 
@@ -82,11 +84,16 @@ size_t bridge_next_frame(
     size_t size,
     uint8_t *fport)
 {
+    size_t limit;
     size_t used;
     uint32_t airtime;
 
     if (b->frame_in_flight || !radio || (radio->max_payload == 0)) {
         return 0;
+    }
+    limit = (radio->max_payload < size) ? radio->max_payload : size;
+    if (!policy_ready(b, now_ms, limit)) {
+        return 0; /* the values are still gathering */
     }
     airtime_budget_refill(b, now_ms);
     used = fragment_fill(b, now_ms, radio->max_payload, buf, size);
@@ -131,6 +138,7 @@ void bridge_on_tx_result(struct bridge *b, uint64_t now_ms, bool sent)
             } else {
                 /* a newer value arrived meanwhile: it waits from now on */
                 entry->pending_seq = b->next_seq++;
+                entry->queued_ms = now_ms;
             }
         } else if (sent && entry->pending &&
                    (entry->pending_seq < b->frame_seq)) {

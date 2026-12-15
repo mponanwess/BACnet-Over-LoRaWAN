@@ -9,7 +9,7 @@ static struct bridge After;
 static uint8_t Saved[BRIDGE_SAVE_MAX];
 static uint8_t Frame[256];
 static uint8_t Fport;
-static const struct bridge_config Config = { 3000U, 2, NULL, NULL };
+static const struct bridge_config Config = { 3000U, 2, 0, 0, NULL, NULL };
 
 void setUp(void)
 {

@@ -59,7 +59,7 @@ static inline enum bridge_result queue_real(
     v.len = encode_real(data, value);
     v.data = data;
     v.t_ms = t_ms;
-    return bridge_on_value(b, &v);
+    return bridge_on_value(b, &v, t_ms);
 }
 
 static inline enum bridge_result queue_flags(
@@ -73,7 +73,7 @@ static inline enum bridge_result queue_flags(
     v.len = encode_flags(data, in_alarm, false);
     v.data = data;
     v.t_ms = t_ms;
-    return bridge_on_value(b, &v);
+    return bridge_on_value(b, &v, t_ms);
 }
 
 static inline enum bridge_result queue_bytes(
@@ -89,7 +89,7 @@ static inline enum bridge_result queue_bytes(
     v.len = len;
     v.data = data;
     v.t_ms = t_ms;
-    return bridge_on_value(b, &v);
+    return bridge_on_value(b, &v, t_ms);
 }
 
 /* Instance of the object of the record starting at buf. */

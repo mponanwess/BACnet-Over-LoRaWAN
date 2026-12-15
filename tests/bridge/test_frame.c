@@ -21,7 +21,7 @@ static void on_drop(uint32_t object, uint8_t property, size_t len, void *ctx)
 
 void setUp(void)
 {
-    struct bridge_config cfg = { 86400000U, 2, on_drop, NULL };
+    struct bridge_config cfg = { 86400000U, 2, 0, 0, on_drop, NULL };
 
     bridge_init(&B, &cfg, 0);
     Drops = 0;
@@ -112,7 +112,7 @@ static void test_property_above_255_is_rejected(void)
     struct bridge_value v = { 1, 300, data, 5, 0 };
 
     encode_real(data, 1.0f);
-    TEST_ASSERT_EQUAL(BRIDGE_BAD_PROPERTY, bridge_on_value(&B, &v));
+    TEST_ASSERT_EQUAL(BRIDGE_BAD_PROPERTY, bridge_on_value(&B, &v, 0));
 }
 
 static void test_value_longer_than_255_bytes_is_rejected(void)
