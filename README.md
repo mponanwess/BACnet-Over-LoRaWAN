@@ -24,5 +24,113 @@ La librairie ne connaît ni le modem ni le serveur LoRaWAN : l'application fourn
 
 Chaque exemple a son README.
 
+## Tester la chaîne complète
+
+### Objectif
+
+```mermaid
+flowchart LR
+    subgraph R1["Réseau BACnet 1 : BACnet/IP"]
+        CLIENT["PC<br/>Yabe"]
+    end
+    ROUTER["Raspberry Pi<br/>routeur BACnet<br/>Device 9001"]
+    subgraph R2["Réseau BACnet 2 : BACnet Over LoRaWAN"]
+        NS["Serveur LoRaWAN<br/>The Things Stack"]
+        GW["Passerelle<br/>LoRaWAN"]
+        LORA["Modem<br/>LoRa-E5"]
+        STM["NUCLEO-F446RE<br/>nœud BACnet Device 1<br/>LED = Binary Output 1"]
+    end
+
+    CLIENT <-->|"Ethernet"| ROUTER
+    ROUTER <-->|"MQTT (Internet)"| NS
+    NS <-->|"Internet"| GW
+    GW <-->|"radio LoRa 868 MHz"| LORA
+    LORA <-->|"UART, commandes AT"| STM
+
+    style STM fill:#e5f1ff,stroke:#0755b8,stroke-width:2px,color:#003b80
+    style LORA fill:#eeeaff,stroke:#3020a0,stroke-width:2px,color:#17105c
+    style GW fill:#e8f8e8,stroke:#168020,stroke-width:2px,color:#075b12
+    style NS fill:#fff0df,stroke:#df6500,stroke-width:2px,color:#813600
+    style ROUTER fill:#e3faff,stroke:#00a4bd,stroke-width:2px,color:#006b7c
+    style CLIENT fill:#eaffdf,stroke:#328000,stroke-width:2px,color:#205500
+```
+
+Le routeur relie deux réseaux BACnet : le réseau 1, en BACnet/IP sur Ethernet, et le réseau 2, BACnet Over LoRaWAN. Sur le réseau 2, les seuls appareils BACnet sont le routeur et le nœud ; le serveur, la passerelle et le modem transportent leurs trames. Le nœud y a l'adresse 00:00:01, son numéro d'instance sur 3 octets.
+
+À la fin du test, Yabe voit le routeur (Device 9001) et, derrière lui, le nœud (Device 1). Il lit les propriétés du nœud et allume sa LED en écrivant son Binary Output 1. Chaque demande de Yabe descend jusqu'au nœud par le routeur, le serveur, la passerelle et le modem, et la réponse remonte par le même chemin.
+
+### Prérequis
+
+- Matériel : une carte NUCLEO-F446RE, un module LoRa-E5, un Raspberry Pi (essayé sur un Pi 4) avec un accès à Internet, un PC, et une passerelle LoRaWAN à portée du module, reliée au serveur.
+- Logiciels : STM32CubeIDE et Yabe sur le PC, un terminal série pour les commandes AT, Docker sur le Pi.
+- Un compte sur un serveur The Things Stack, par exemple The Things Network (TTN).
+- Le PC relié au Pi par un câble Ethernet, dans le même sous-réseau.
+
+### Étape 1 : enregistrer le nœud sur le serveur LoRaWAN
+
+But : que le serveur accepte le join du module et transmette ses trames au routeur.
+
+1. Brancher le LoRa-E5 en USB (9600 bauds) et lire ses informations :
+
+	| Commande | Donne |
+	|---|---|
+	| AT+ID | le DevEui et l'AppEui (JoinEUI) |
+	| AT+LW=VER | la version LoRaWAN (V103 = 1.0.3) |
+
+2. Sur le serveur, créer une application, puis une clé d'API qui peut lire le trafic de l'application et envoyer des downlinks. Le routeur s'en sert à l'étape 2.
+3. Enregistrer le module dans l'application :
+	* Frequency plan : Europe 863-870 MHz ;
+	* LoRaWAN version : celle donnée par AT+LW=VER, avec les Regional Parameters correspondants (pour 1.0.3 : RP001 Regional Parameters 1.0.3 revision A) ;
+	* activation OTAA, avec la classe C ;
+	* DevEUI et JoinEUI : ceux donnés par AT+ID ; AppKey : la clé déjà présente dans le module.
+
+Le nœud règle lui-même le module à son démarrage (OTAA, EU868, classe C) et lance le join.
+
+Résultat attendu : le module figure dans la liste des appareils de l'application.
+
+### Étape 2 : démarrer le routeur
+
+But : relier le réseau BACnet/IP au serveur LoRaWAN.
+
+Suivre le [README du routeur](examples/pi/PI_ROUTER_BACNET_OVER_LORAWAN/README.md), avec le nom de l'application et la clé d'API de l'étape 1.
+
+Résultat attendu :
+- `docker logs routeur` affiche `connecté à <serveur>:8883`, puis `abonné à v3/…` ;
+- Yabe voit le Device 9001 (routeur-9001).
+
+Démarrer le routeur avant le nœud : il n'apprend un nœud que sur une trame de celui-ci.
+
+### Étape 3 : câbler et programmer le nœud
+
+But : mettre en route le nœud BACnet et le faire rejoindre le réseau LoRaWAN.
+
+| NUCLEO-F446RE | LoRa-E5 |
+|---|---|
+| 3V3 | VCC |
+| GND | GND |
+| D8 (PA9, TX) | RX |
+| D2 (PA10, RX) | TX |
+
+Compiler et programmer la carte en suivant le [README du nœud](examples/stm32/STM32F446RET_NODE_BACNET_OVER_LORAWAN/README.md).
+
+Résultat attendu :
+- sur la console de la carte (port série du ST-LINK, 115200 bauds) : `acces-at: join obtenu`, ou `join déjà fait` si le module était déjà joint, puis l'envoi de la première trame ;
+- sur le serveur : le join accepté, puis une trame sur le FPort 22 ;
+- dans les journaux du routeur : `blll-hub: 000001 appris`.
+
+### Étape 4 : tester depuis Yabe
+
+But : interroger le nœud et piloter sa LED depuis le réseau BACnet/IP.
+
+1. Relancer une découverte (Who-Is) dans Yabe : le Device 1 (NOEUD-STM32F446RET-1) apparaît derrière le routeur.
+2. Ouvrir le Device 1 : Yabe lit ses objets, dont le Binary Output 1 (LED-LD2).
+3. Écrire la Present_Value du Binary Output 1 : active allume la LED LD2, inactive l'éteint.
+
+Chaque échange prend quelques secondes (environ 2 s pour un Who-Is) : régler le délai de Yabe à 10 s (Options > Settings > DefaultTimeout = 10000).
+
+### Limites actuelles
+
+- Le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
+
 # Licence
 MIT (fichier LICENSE), sauf les dossiers bacnet/ des exemples : des fichiers de bacnet-stack 1.8.0 sous leurs licences d'origine, dont les textes sont dans bacnet/license.

@@ -1,7 +1,7 @@
 # 1. Qu'est-ce que c'est ?
 Le nœud BACnet Over LoRaWAN sur une NUCLEO-F446RE, écrit comme STM32F446_FromScratch (registres et CMSIS). Le nœud est un Device BACnet relié au réseau par un LoRa-E5 ; son Binary Output 1 est la LED de la carte.
 
-Il utilise la partie nœud de la librairie (lib/blll.c, lib/blll.h, lib/trame.c). L'accès au modem est acces-at.c : le LoRa-E5 piloté en commandes AT.
+Il utilise la partie nœud de la librairie (lib/blll.c, lib/blll.h, lib/trame.c). L'accès au modem est [BACnetOverLoRaWAN/acces-at.c](BACnetOverLoRaWAN/acces-at.c) : le LoRa-E5 piloté en commandes AT.
 
 # 2. Matériel
 	* PA5 : LED LD2 (Binary Output 1)

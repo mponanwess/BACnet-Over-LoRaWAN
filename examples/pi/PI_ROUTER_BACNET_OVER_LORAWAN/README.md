@@ -1,11 +1,11 @@
 # 1. Qu'est-ce que c'est ?
 Le routeur BACnet Over LoRaWAN sur un Raspberry Pi : BACnet/IP sur le port Ethernet (réseau 1), les nœuds LoRaWAN par l'application TTN (réseau 2). Yabe, sur un PC branché au port Ethernet, voit le routeur (Device 9001) et les nœuds derrière lui.
 
-Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, lib/trame.c). L'accès au serveur LoRaWAN est acces-ttn.c : The Things Network par MQTT. Pour un autre serveur LoRaWAN, remplacer acces-ttn.c.
+Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, lib/trame.c). L'accès au serveur LoRaWAN est [BACnetOverLoRaWAN/acces-ttn.c](BACnetOverLoRaWAN/acces-ttn.c) : The Things Network par MQTT. Pour un autre serveur LoRaWAN, remplacer ce fichier.
 
 # 2. Prérequis
-	* Docker sur le Pi, et Internet (Wi-Fi) pour joindre TTN
-	* eth0 avec une adresse IPv4, le PC dans le même sous-réseau
+	* Docker sur le Pi, et un accès à Internet
+	* le PC relié au Pi par un câble Ethernet, dans le même sous-réseau
 
 # 3. Démarrage
 1. Cloner ce dépôt sur le Pi et se placer dans ce dossier (examples/pi/PI_ROUTER_BACNET_OVER_LORAWAN).
