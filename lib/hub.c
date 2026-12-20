@@ -1,0 +1,313 @@
+/**
+ * @file
+ * @brief Fonction de hub de la BLLL : table VMAC <-> DevEUI, réception des
+ * uplinks pour le client, envoi de ses messages en downlink. Les datalink_*
+ * de bacnet-stack côté client sont dans hub-datalink.c.
+ */
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "bacnet/bacdef.h"
+#include "bacnet/basic/object/device.h"
+#include "bacnet/basic/sys/debug.h"
+#include "bacnet/npdu.h"
+
+#include "hub.h"
+
+/* Table des nœuds connus. La plus récente gagne : toute entrée qui a la
+   même VMAC ou le même DevEUI qu'un nouvel uplink est remplacée (O.6.1,
+   p. 1182 ; bzllvmac.c:138-155). Pas encore de purge. */
+struct noeud {
+    uint32_t vmac;
+    uint8_t deveui[BLLL_DEVEUI_TAILLE];
+};
+
+static struct noeud Noeuds[BLLL_HUB_NOEUDS];
+static unsigned Noeuds_Nombre;
+
+/* Une place pour le NPDU destiné au client, comme côté nœud : l'accès
+   remet au plus un uplink par appel, et blll_hub_receive la vide aussitôt */
+static uint32_t Recue_Vmac;
+static uint16_t Recue_Longueur;
+static uint8_t Recue_Npdu[BLLL_TRAME_MAX - BLLL_ENTETE_DIFFUSION];
+static bool Recue_Pleine;
+
+/* VMAC du client : l'instance de son Device, comme pour le nœud (H.7.2) */
+static uint32_t ma_vmac(void)
+{
+    return Device_Object_Instance_Number();
+}
+
+static void adresse_depuis_vmac(BACNET_ADDRESS *adresse, uint32_t vmac)
+{
+    memset(adresse, 0, sizeof(*adresse));
+    adresse->mac_len = BLLL_VMAC_TAILLE;
+    adresse->mac[0] = (uint8_t)(vmac >> 16);
+    adresse->mac[1] = (uint8_t)(vmac >> 8);
+    adresse->mac[2] = (uint8_t)vmac;
+}
+
+/* DevEUI en 16 chiffres hexadécimaux, pour les logs */
+static const char *texte_deveui(
+    char texte[2U * BLLL_DEVEUI_TAILLE + 1U], const uint8_t *deveui)
+{
+    static const char chiffres[] = "0123456789ABCDEF";
+    unsigned i;
+
+    for (i = 0; i < BLLL_DEVEUI_TAILLE; i++) {
+        texte[2U * i] = chiffres[deveui[i] >> 4];
+        texte[(2U * i) + 1U] = chiffres[deveui[i] & 0x0FU];
+    }
+    texte[2U * BLLL_DEVEUI_TAILLE] = '\0';
+    return texte;
+}
+
+static const uint8_t *trouver(uint32_t vmac)
+{
+    unsigned i;
+
+    for (i = 0; i < Noeuds_Nombre; i++) {
+        if (Noeuds[i].vmac == vmac) {
+            return Noeuds[i].deveui;
+        }
+    }
+    return NULL;
+}
+
+/**
+ * @brief Apprend VMAC <-> DevEUI depuis un uplink accepté.
+ */
+static void apprendre(uint32_t vmac, const uint8_t *deveui)
+{
+    char ancien[2U * BLLL_DEVEUI_TAILLE + 1U];
+    char nouveau[2U * BLLL_DEVEUI_TAILLE + 1U];
+    unsigned i = 0;
+    bool meme_vmac;
+    bool meme_deveui;
+
+    while (i < Noeuds_Nombre) {
+        meme_vmac = Noeuds[i].vmac == vmac;
+        meme_deveui =
+            memcmp(Noeuds[i].deveui, deveui, BLLL_DEVEUI_TAILLE) == 0;
+        if (meme_vmac && meme_deveui) {
+            return;
+        }
+        if (!meme_vmac && !meme_deveui) {
+            i++;
+            continue;
+        }
+        if (meme_vmac) {
+            debug_printf("blll-hub: VMAC %06lX, DevEUI %s remplacé par %s\n",
+                (unsigned long)vmac, texte_deveui(ancien, Noeuds[i].deveui),
+                texte_deveui(nouveau, deveui));
+        } else {
+            debug_printf("blll-hub: DevEUI %s, VMAC %06lX remplacée par "
+                         "%06lX\n",
+                texte_deveui(nouveau, deveui),
+                (unsigned long)Noeuds[i].vmac, (unsigned long)vmac);
+        }
+        /* L'entrée est retirée : la dernière prend sa place */
+        Noeuds[i] = Noeuds[--Noeuds_Nombre];
+    }
+    if (Noeuds_Nombre == BLLL_HUB_NOEUDS) {
+        debug_printf("blll-hub: table pleine (%u nœuds), %06lX non appris\n",
+            (unsigned)BLLL_HUB_NOEUDS, (unsigned long)vmac);
+        return;
+    }
+    Noeuds[Noeuds_Nombre].vmac = vmac;
+    memcpy(Noeuds[Noeuds_Nombre].deveui, deveui, BLLL_DEVEUI_TAILLE);
+    Noeuds_Nombre++;
+    debug_printf("blll-hub: %06lX appris, DevEUI %s\n", (unsigned long)vmac,
+        texte_deveui(nouveau, deveui));
+}
+
+bool blll_hub_init(const char *ifname)
+{
+    uint32_t vmac = ma_vmac();
+
+    (void)ifname;
+    if (vmac > BLLL_VMAC_MAX) {
+        debug_printf("blll-hub: instance %lu invalide (12.1.1)\n",
+            (unsigned long)vmac);
+        return false;
+    }
+    Noeuds_Nombre = 0;
+    Recue_Pleine = false;
+    debug_printf("blll-hub: VMAC %06lX, table de %u nœuds\n",
+        (unsigned long)vmac, (unsigned)BLLL_HUB_NOEUDS);
+    return blll_hub_acces_init();
+}
+
+int blll_hub_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
+    uint8_t *pdu, unsigned pdu_len)
+{
+    uint8_t trame[BLLL_TRAME_MAX];
+    uint16_t taille_max = blll_hub_acces_max_downlink();
+    uint16_t longueur = 0;
+    const uint8_t *deveui = NULL;
+    uint32_t vmac;
+    bool diffusion;
+    bool parti;
+
+    (void)npdu_data;
+    /* Même ordre que blll_send_pdu : diffusion, puis adresse de 3 octets */
+    if (dest->net == BACNET_BROADCAST_NETWORK || dest->mac_len == 0) {
+        diffusion = true;
+    } else if (dest->mac_len == BLLL_VMAC_TAILLE) {
+        diffusion = false;
+        vmac = ((uint32_t)dest->mac[0] << 16) |
+            ((uint32_t)dest->mac[1] << 8) | (uint32_t)dest->mac[2];
+        deveui = trouver(vmac);
+        if (deveui == NULL) {
+            /* Comme le hub de BACnet/SC (AB.5.3.2, bsc-hub-function.c:342) */
+            debug_printf("blll-hub: VMAC %06lX inconnue, envoi refusé\n",
+                (unsigned long)vmac);
+            return -1;
+        }
+    } else {
+        debug_printf("blll-hub: adresse de %u octets, envoi impossible\n",
+            (unsigned)dest->mac_len);
+        return -1;
+    }
+    if (taille_max > sizeof(trame)) {
+        taille_max = sizeof(trame);
+    }
+    if (pdu_len <= UINT16_MAX) {
+        longueur = diffusion
+            ? blll_trame_diffusion(
+                  trame, taille_max, ma_vmac(), pdu, (uint16_t)pdu_len)
+            : blll_trame_descente_adressee(
+                  trame, taille_max, ma_vmac(), pdu, (uint16_t)pdu_len);
+    }
+    if (longueur == 0) {
+        debug_printf("blll-hub: trame refusée, NPDU de %u octets, downlink "
+                     "max %u octets\n",
+            pdu_len, (unsigned)taille_max);
+        return -1;
+    }
+    parti = diffusion
+        ? blll_hub_acces_send_groupe(BLLL_FPORT_NON_COMPRESSE, trame, longueur)
+        : blll_hub_acces_send(
+              deveui, BLLL_FPORT_NON_COMPRESSE, trame, longueur);
+    if (!parti) {
+        return -1;
+    }
+    return (int)pdu_len;
+}
+
+void blll_hub_receive_uplink(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
+    uint8_t fport, const uint8_t *octets, uint16_t longueur)
+{
+    uint8_t fonction = 0;
+    uint32_t source = 0;
+    uint32_t destination = 0;
+    const uint8_t *npdu = NULL;
+    uint16_t npdu_longueur = 0;
+
+    if (fport != BLLL_FPORT_NON_COMPRESSE) {
+        debug_printf("blll-hub: FPort %u, trame jetée\n", (unsigned)fport);
+        return;
+    }
+    switch (blll_trame_lire_montante(octets, longueur, &fonction, &source,
+        &destination, &npdu, &npdu_longueur)) {
+        case BLLL_LECTURE_OK:
+            break;
+        case BLLL_LECTURE_TROP_COURTE:
+            debug_printf("blll-hub: trame de %u octets, trop courte, jetée\n",
+                (unsigned)longueur);
+            return;
+        case BLLL_LECTURE_TROP_LONGUE:
+            debug_printf("blll-hub: trame de %u octets, trop longue, jetée\n",
+                (unsigned)longueur);
+            return;
+        case BLLL_LECTURE_FONCTION_INCONNUE:
+            debug_printf("blll-hub: fonction %02X inconnue, trame jetée\n",
+                (unsigned)octets[0]);
+            return;
+        default:
+            debug_printf("blll-hub: VMAC invalide (12.1.1), trame jetée\n");
+            return;
+    }
+    /* Sa source reste valable, même si la trame n'est pas pour le client */
+    apprendre(source, deveui);
+    if (fonction == BLLL_FONCTION_ANNONCE) {
+        debug_printf("blll-hub: annonce de %06lX\n", (unsigned long)source);
+        return;
+    }
+    if (fonction == BLLL_FONCTION_ADRESSEE && destination != ma_vmac()) {
+        debug_printf("blll-hub: trame de %06lX pour %06lX, pas pour le "
+                     "client, jetée\n",
+            (unsigned long)source, (unsigned long)destination);
+        return;
+    }
+    if (Recue_Pleine) {
+        debug_printf("blll-hub: réception pleine, trame de %06lX jetée\n",
+            (unsigned long)source);
+        return;
+    }
+    Recue_Vmac = source;
+    Recue_Longueur = npdu_longueur;
+    memcpy(Recue_Npdu, npdu, npdu_longueur);
+    Recue_Pleine = true;
+    debug_printf("blll-hub: trame %s de %06lX, NPDU de %u octets\n",
+        (fonction == BLLL_FONCTION_DIFFUSION) ? "diffusée" : "adressée",
+        (unsigned long)source, (unsigned)npdu_longueur);
+}
+
+uint16_t blll_hub_receive(BACNET_ADDRESS *src, uint8_t *pdu,
+    uint16_t max_pdu, unsigned timeout)
+{
+    if (!Recue_Pleine) {
+        blll_hub_acces_task(timeout);
+    }
+    if (!Recue_Pleine || src == NULL || pdu == NULL) {
+        return 0;
+    }
+    Recue_Pleine = false;
+    if (Recue_Longueur > max_pdu) {
+        debug_printf("blll-hub: NPDU de %u octets, plus que le tampon de "
+                     "%u, jeté\n",
+            (unsigned)Recue_Longueur, (unsigned)max_pdu);
+        return 0;
+    }
+    memcpy(pdu, Recue_Npdu, Recue_Longueur);
+    /* L'auteur, sur le réseau local (net 0), comme côté nœud */
+    adresse_depuis_vmac(src, Recue_Vmac);
+    return Recue_Longueur;
+}
+
+void blll_hub_get_broadcast_address(BACNET_ADDRESS *dest)
+{
+    /* Comme le nœud : VMAC FFFFFF, diffusion globale */
+    if (dest) {
+        adresse_depuis_vmac(dest, 0xFFFFFFUL);
+        dest->net = BACNET_BROADCAST_NETWORK;
+    }
+}
+
+void blll_hub_get_my_address(BACNET_ADDRESS *my_address)
+{
+    if (my_address) {
+        adresse_depuis_vmac(my_address, ma_vmac());
+    }
+}
+
+unsigned blll_hub_vmac_count(void)
+{
+    return Noeuds_Nombre;
+}
+
+bool blll_hub_vmac_entry_by_index(unsigned index, BACNET_VMAC_ENTRY *entry)
+{
+    if (index >= Noeuds_Nombre || entry == NULL) {
+        return false;
+    }
+    entry->virtual_mac_address.len = BLLL_VMAC_TAILLE;
+    entry->virtual_mac_address.adr[0] = (uint8_t)(Noeuds[index].vmac >> 16);
+    entry->virtual_mac_address.adr[1] = (uint8_t)(Noeuds[index].vmac >> 8);
+    entry->virtual_mac_address.adr[2] = (uint8_t)Noeuds[index].vmac;
+    entry->native_mac_address_len = BLLL_DEVEUI_TAILLE;
+    memcpy(entry->native_mac_address, Noeuds[index].deveui, BLLL_DEVEUI_TAILLE);
+    return true;
+}

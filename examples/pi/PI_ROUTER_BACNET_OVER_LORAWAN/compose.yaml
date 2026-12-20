@@ -1,0 +1,18 @@
+# Routeur BACnet/IP (réseau 1, port Ethernet du Pi) <-> BACnet Over LoRaWAN
+# (réseau 2, application TTN). Les valeurs TTN_* viennent du fichier .env.
+services:
+  routeur:
+    # Depuis la racine du dépôt, pour lib/
+    build:
+      context: ../../..
+      dockerfile: examples/pi/PI_ROUTER_BACNET_OVER_LORAWAN/Dockerfile
+    container_name: routeur
+    restart: unless-stopped
+    network_mode: host
+    # Instance du Device du routeur
+    command: ["9001"]
+    environment:
+      BACNET_IFACE: eth0
+      TTN_MQTT_HOST: ${TTN_MQTT_HOST}
+      TTN_MQTT_USER: ${TTN_MQTT_USER}
+      TTN_API_KEY: ${TTN_API_KEY}
