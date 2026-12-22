@@ -119,7 +119,7 @@ But : mettre en route le nœud BACnet et le faire rejoindre le réseau LoRaWAN.
 Compiler et programmer la carte en suivant le [README du nœud](examples/stm32/STM32F446RET_NODE_BACNET_OVER_LORAWAN/README.md).
 
 Résultat attendu :
-- sur la console de la carte (port série du ST-LINK, 115200 bauds) : `acces-at: join obtenu`, ou `join déjà fait` si le module était déjà joint, puis l'envoi de la première trame ;
+- sur la console de la carte (port série du ST-LINK, 115200 bauds) : `acces-at: join obtenu`, ou `join déjà fait` si le module était déjà joint, puis l'envoi de la première trame (`heure demandée`) et, après son acquittement, `acces-at: heure du réseau … UTC` ;
 - sur le serveur : le join accepté, puis une trame sur le FPort 22 ;
 - dans les journaux du routeur : `blll-hub: 000001 appris`.
 
@@ -130,6 +130,7 @@ But : interroger le nœud et piloter sa LED depuis le réseau BACnet/IP.
 1. Relancer une découverte (Who-Is) dans Yabe : le Device 1 (NOEUD-STM32F446RET-1) apparaît derrière le routeur.
 2. Ouvrir le Device 1 : Yabe lit ses objets, dont le Binary Output 1 (LED-LD2).
 3. Écrire la Present_Value du Binary Output 1 : active allume la LED LD2, inactive l'éteint.
+4. Lire Local_Time et Local_Date du Device 1 : l'heure locale donnée par le routeur.
 
 Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragments peut demander jusqu'à 45 s en DR0 : régler le délai de Yabe à 60 s (Options > Settings > DefaultTimeout = 60000).
 
@@ -137,7 +138,7 @@ Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragm
 
 - Sans groupe multicast, le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
 - Au démarrage, le routeur envoie ses messages réseau (I-Am-Router-To-Network, Network-Number-Is) avant d'être connecté au serveur : ceux du réseau 2 sont perdus.
-- Le nœud STM32 n'a pas encore d'horloge : il ignore l'heure que le routeur donne aux nœuds.
+- Le routeur donne l'heure locale à un nœud quand il l'apprend, puis chaque jour à 03:30 : un nœud déjà connu qui redémarre garde jusque-là l'heure UTC du réseau LoRaWAN.
 
 # Licence
 MIT (fichier LICENSE), sauf les dossiers bacnet/ des exemples : des fichiers de bacnet-stack 1.8.0 sous leurs licences d'origine, dont les textes sont dans bacnet/license.

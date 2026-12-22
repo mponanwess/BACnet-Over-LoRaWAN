@@ -19,6 +19,10 @@
 	#define NOEUD_NOM					"NOEUD-STM32F446RET-1"
 	#define NOEUD_MODELE				"NUCLEO-F446RE"
 
+	/* L'heure du Device (Local_Time, Local_Date, TimeSynchronization) :
+	   demandée au réseau LoRaWAN au réveil, tenue par horloge.c */
+	#define NOEUD_HEURE
+
 	/* Le Binary Output 1 : la LED verte LD2 (PA5) */
 	#define SORTIE_NOM					"LED-LD2"
 	#define SORTIE_DESCRIPTION			"LED verte utilisateur LD2 (PA5)"

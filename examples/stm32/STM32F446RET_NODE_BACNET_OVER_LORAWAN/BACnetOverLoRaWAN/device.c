@@ -11,10 +11,11 @@
  * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seuls quatre
  * propriétés du Binary Output s'écrivent (Device_Write_Property).
  * L'heure (DM-TS-B, K.5.12, p. 1107), si la plate-forme a une horloge
- * (NOEUD_HEURE, sous Linux) : Local_Time et Local_Date, lues sur l'horloge
- * que TimeSynchronization règle (main.c, datetime-init.c de bacnet-stack) ;
- * avant, l'horloge du système, « to the best of the device's knowledge »
- * (12.11, p. 225). Le STM32 suivra.
+ * (NOEUD_HEURE) : Local_Time et Local_Date, lues sur l'horloge que
+ * TimeSynchronization et l'heure du réseau règlent (main.c ; sous Linux,
+ * datetime-init.c de bacnet-stack, et avant, l'horloge du système ; sur le
+ * STM32, apps/noeud-stm32/horloge.c, et avant, 1990-01-01 00:00 depuis le
+ * démarrage), « to the best of the device's knowledge » (12.11, p. 225).
  * ReadPropertyMultiple (h_rpm.c) lit les listes de propriétés de chaque
  * objet (Device_Objects_Property_List).
  *

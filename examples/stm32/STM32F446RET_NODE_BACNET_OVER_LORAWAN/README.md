@@ -3,6 +3,8 @@ Le nœud BACnet Over LoRaWAN sur une NUCLEO-F446RE, écrit comme STM32F446_FromS
 
 Il utilise la partie nœud de la librairie (lib/blll.c, lib/blll.h, lib/schc.c, lib/schc.h, lib/trame.c). L'accès au modem est [BACnetOverLoRaWAN/acces-at.c](BACnetOverLoRaWAN/acces-at.c) : le LoRa-E5 piloté en commandes AT.
 
+Le Device a l'heure (Local_Time, Local_Date) : au réveil, l'accès la demande au réseau LoRaWAN avec la première trame (DeviceTimeReq), en UTC ; une TimeSynchronization du routeur la remplace ensuite par l'heure locale. [BACnetOverLoRaWAN/horloge.c](BACnetOverLoRaWAN/horloge.c) la tient sur le Systick ; avant la première heure reçue, elle part du 1er janvier 1990 à 00:00:00 (ASHRAE 135-2020, 12.11).
+
 # 2. Matériel
 	* PA5 : LED LD2 (Binary Output 1)
 	* PA2 : USART2 TX, console (ST-LINK, 115200 bauds)
@@ -22,4 +24,4 @@ Le LoRa-E5 utilise les clés LoRaWAN et le groupe multicast qu'il a en mémoire 
 
 Si un dossier est "exclude from build" : clic droit > Properties > C/C++ Build > décocher "Exclude resource from build".
 
-Compiler puis flasher (Run). Les réglages (instance, nom, LED) sont dans Inc/bacnet-config.h.
+Compiler puis flasher (Run). Les réglages (instance, nom, LED, heure) sont dans Inc/bacnet-config.h.

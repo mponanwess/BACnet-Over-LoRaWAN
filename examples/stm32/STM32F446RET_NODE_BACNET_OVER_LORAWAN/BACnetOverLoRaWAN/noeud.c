@@ -10,10 +10,10 @@
  * utilise : le I-Am de démarrage, Who-Is, Who-Has, ReadProperty,
  * ReadPropertyMultiple (h_rpm.c, copie corrigée), WriteProperty (la
  * sortie, sortie.c), le Reject des autres services confirmés, et
- * l'annonce régulière de la BLLL. Avec NOEUD_HEURE (sous Linux),
- * TimeSynchronization (16.7) règle l'horloge du Device (DM-TS-B, K.5.12) :
- * un décalage sur l'horloge du système (datetime-init.c de bacnet-stack),
- * sans la changer. Avant, au réveil, l'heure du réseau LoRaWAN la règle en
+ * l'annonce régulière de la BLLL. Avec NOEUD_HEURE, TimeSynchronization
+ * (16.7) règle l'horloge du Device (DM-TS-B, K.5.12) : sous Linux, un
+ * décalage sur l'horloge du système (datetime-init.c de bacnet-stack), sans
+ * la changer ; sur le STM32, apps/noeud-stm32/horloge.c. Avant, au réveil, l'heure du réseau LoRaWAN la règle en
  * UTC : la bibliothèque la fait demander par l'accès (DeviceTimeReq,
  * TS001-1.0.4 §5.9, p. 41), sans routeur.
  *

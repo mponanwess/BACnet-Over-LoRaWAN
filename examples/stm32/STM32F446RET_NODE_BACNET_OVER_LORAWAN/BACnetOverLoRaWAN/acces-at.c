@@ -15,6 +15,14 @@
  * bibliothèque la garde dans sa file d'envoi. Un downlink au plus est remis
  * par appel de blll_acces_task, comme la bibliothèque l'attend (blll.c).
  *
+ * L'heure du réseau, comme lora-modem : tant que la bibliothèque la veut
+ * (blll_heure_voulue), chaque trame emporte une DeviceTimeReq (TS001-1.0.4
+ * §5.9, p. 41) : AT+LW=DTR avant elle (4.28.14 de la spécification AT).
+ * Après son « Done », l'horloge du module, réglée par la DeviceTimeAns, est
+ * lue (AT+RTC=UTCMS, 4.33) et remise à la bibliothèque, en UTC, par
+ * blll_receive_heure. Elle part du 2000-01-01 à la mise sous tension : avant
+ * une première réponse, rien n'est remis.
+ *
  * Réglages par variables d'environnement, absentes sur microcontrôleur :
  *   SERIAL_PORT     port du module (ACCES_AT_PORT, /dev/lora-e5 par défaut)
  *   APPEUI, APPKEY  clés LoRaWAN ; absentes : celles du module sont gardées
@@ -28,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bacnet/datetime.h"
 #include "bacnet/basic/sys/debug.h"
 #include "bacnet/basic/sys/mstimer.h"
 
@@ -69,6 +78,15 @@
 #define IDENTITE_NOMBRE 4U
 #define REGLAGES_MAX 6U
 #define ERREUR_MAX 96U
+/* Avant, l'horloge du module est celle de sa mise sous tension, pas celle
+   du réseau (lora-modem) */
+#define HORLOGE_ANNEE_MIN 2020U
+
+/* Étapes de l'envoi d'une trame */
+#define ETAPE_PORT 0U
+#define ETAPE_TRAME 1U
+#define ETAPE_HEURE 2U
+#define ETAPE_HORLOGE 3U
 
 enum phase {
     FERME, /* port fermé, rouvert toutes les 5 s */
@@ -129,6 +147,8 @@ static bool Trame_Confirmee;
 static unsigned Trame_Fport;
 static uint16_t Trame_Longueur;
 static char Trame_Hexa[(2U * OCTETS_MAX) + 1U];
+static bool Trame_Heure; /* une DeviceTimeReq part avec la trame */
+static bool Heure_Demandee; /* AT+LW=DTR est fait pour cette trame */
 
 /* Un downlink reçu, remis à la bibliothèque à la fin de blll_acces_task */
 static bool Attente_Pleine;
@@ -541,12 +561,19 @@ static void envoyer_trame(uint64_t maintenant)
     char texte[COMMANDE_MAX];
 
     if ((int)Trame_Fport != Fport_Module) {
-        Etape = 0;
+        Etape = ETAPE_PORT;
         snprintf(texte, sizeof(texte), "AT+PORT=%u", Trame_Fport);
         commande(texte, AT_SHORT, false, COURT_MS, maintenant);
         return;
     }
-    Etape = 1;
+    if (Trame_Heure && !Heure_Demandee) {
+        /* La DeviceTimeReq part avec la prochaine trame (4.28.14) */
+        Etape = ETAPE_HEURE;
+        Heure_Demandee = true;
+        commande("AT+LW=DTR", AT_SHORT, false, COURT_MS, maintenant);
+        return;
+    }
+    Etape = ETAPE_TRAME;
     if (Trame_Confirmee) {
         snprintf(texte, sizeof(texte), "AT+CMSGHEX=\"%s\"", Trame_Hexa);
         commande(texte, AT_LONG, false,
@@ -572,6 +599,61 @@ static void finir_trame(uint64_t maintenant, const char *refus)
     commencer_debit(maintenant);
 }
 
+/**
+ * @brief « +RTC: 2026-12-22 11:23:00.793 » (AT+RTC=UTCMS, 4.33) : l'horloge
+ * du module, que la DeviceTimeAns du réseau règle, en UTC. Remise à la
+ * bibliothèque telle qu'elle est maintenant : une réponse courte n'est
+ * rendue que QUIET_MS après sa ligne (at.c).
+ */
+static void lire_horloge(uint64_t maintenant)
+{
+    const char *ligne = at_line(0);
+    unsigned annee = 0;
+    unsigned mois = 0;
+    unsigned jour = 0;
+    unsigned heures = 0;
+    unsigned minutes = 0;
+    unsigned secondes = 0;
+    char fraction[4] = "";
+    unsigned long millisecondes;
+    size_t chiffres;
+    BACNET_DATE_TIME temps;
+
+    if (ligne == NULL ||
+        sscanf(ligne, "%u-%u-%u %u:%u:%u.%3[0-9]", &annee, &mois, &jour,
+            &heures, &minutes, &secondes, fraction) < 6) {
+        debug_printf("acces-at: horloge du module illisible\n");
+        return;
+    }
+    if (annee < HORLOGE_ANNEE_MIN) {
+        debug_printf("acces-at: pas encore d'heure du réseau, horloge du "
+                     "module à %s\n",
+            ligne);
+        return;
+    }
+    millisecondes = strtoul(fraction, NULL, 10);
+    for (chiffres = strlen(fraction); chiffres < 3U; chiffres++) {
+        millisecondes *= 10U;
+    }
+    datetime_set_date(&temps.date, (uint16_t)annee, (uint8_t)mois,
+        (uint8_t)jour);
+    datetime_set_time(&temps.time, (uint8_t)heures, (uint8_t)minutes,
+        (uint8_t)secondes, (uint8_t)(millisecondes / 10U));
+    if (!datetime_is_valid(&temps.date, &temps.time)) {
+        debug_printf("acces-at: horloge du module invalide : %s\n", ligne);
+        return;
+    }
+    datetime_add_milliseconds(&temps,
+        (int32_t)((millisecondes % 10U) + (maintenant - at_answer_ms())));
+    debug_printf("acces-at: heure du réseau %04u-%02u-%02u "
+                 "%02u:%02u:%02u.%02u UTC\n",
+        (unsigned)temps.date.year, (unsigned)temps.date.month,
+        (unsigned)temps.date.day, (unsigned)temps.time.hour,
+        (unsigned)temps.time.min, (unsigned)temps.time.sec,
+        (unsigned)temps.time.hundredths);
+    blll_receive_heure(&temps.date, &temps.time);
+}
+
 static void reponse_envoi(uint64_t maintenant)
 {
     const char *refus = at_refusal();
@@ -579,7 +661,7 @@ static void reponse_envoi(uint64_t maintenant)
     int rssi;
     double snr;
 
-    if (Etape == 0) {
+    if (Etape == ETAPE_PORT) {
         ligne = at_line(0);
         if (refus || ligne == NULL ||
             (unsigned)atoi(ligne) != Trame_Fport) {
@@ -588,6 +670,21 @@ static void reponse_envoi(uint64_t maintenant)
         }
         Fport_Module = (int)Trame_Fport;
         envoyer_trame(maintenant);
+        return;
+    }
+    if (Etape == ETAPE_HEURE) {
+        /* « +LW: DTR » ; refusée, la trame part sans elle */
+        if (refus || !at_find("DTR")) {
+            debug_printf("acces-at: demande d'heure refusée : %s\n",
+                refus ? refus : "réponse inattendue");
+            Trame_Heure = false;
+        }
+        envoyer_trame(maintenant);
+        return;
+    }
+    if (Etape == ETAPE_HORLOGE) {
+        lire_horloge(maintenant);
+        finir_trame(maintenant, NULL);
         return;
     }
     if (at_find("FPENDING")) {
@@ -612,6 +709,13 @@ static void reponse_envoi(uint64_t maintenant)
             !Trame_Confirmee                ? ""
                 : at_find("ACK Received") ? ", ACK reçu"
                                           : ", sans ACK");
+    }
+    if (Trame_Heure) {
+        /* La DeviceTimeAns est venue avec le downlink de la trame, s'il y
+           en a eu un */
+        Etape = ETAPE_HORLOGE;
+        commande("AT+RTC=UTCMS", AT_SHORT, false, COURT_MS, maintenant);
+        return;
     }
     finir_trame(maintenant, NULL);
 }
@@ -803,10 +907,13 @@ bool blll_acces_send(uint8_t fport, const uint8_t *octets, uint16_t longueur,
     Trame_Confirmee = confirme;
     Trame_Fport = fport;
     Trame_Longueur = longueur;
+    Trame_Heure = blll_heure_voulue();
+    Heure_Demandee = false;
     Phase = ENVOI;
-    debug_printf("acces-at: trame %lu, FPort %u, %u octets, %s\n",
+    debug_printf("acces-at: trame %lu, FPort %u, %u octets, %s%s\n",
         Trame_Numero, (unsigned)fport, (unsigned)Trame_Longueur,
-        confirme ? "confirmée" : "non confirmée");
+        confirme ? "confirmée" : "non confirmée",
+        Trame_Heure ? ", heure demandée" : "");
     envoyer_trame(maintenant_ms());
     return Phase == ENVOI;
 }
