@@ -131,6 +131,7 @@ But : interroger le nœud et piloter sa LED depuis le réseau BACnet/IP.
 2. Ouvrir le Device 1 : Yabe lit ses objets, dont le Binary Output 1 (LED-LD2).
 3. Écrire la Present_Value du Binary Output 1 : active allume la LED LD2, inactive l'éteint.
 4. Lire Local_Time et Local_Date du Device 1 : l'heure locale donnée par le routeur.
+5. Écrire le Weekly_Schedule du Schedule 1 (PLANNING-1), avec les valeurs 0 et 1 : la LED s'allume et s'éteint aux heures écrites, sans échange radio (essayé avec bacwp de bacnet-stack, pas encore avec Yabe).
 
 Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragments peut demander jusqu'à 45 s en DR0 : régler le délai de Yabe à 60 s (Options > Settings > DefaultTimeout = 60000).
 
@@ -139,6 +140,7 @@ Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragm
 - Sans groupe multicast, le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
 - Au démarrage, le routeur envoie ses messages réseau (I-Am-Router-To-Network, Network-Number-Is) avant d'être connecté au serveur : ceux du réseau 2 sont perdus.
 - Le routeur donne l'heure locale à un nœud quand il l'apprend, puis chaque jour à 03:30 : un nœud déjà connu qui redémarre garde jusque-là l'heure UTC du réseau LoRaWAN.
+- Le planning du nœud est en mémoire vive : il repart vide au redémarrage du nœud.
 
 # Licence
 MIT (fichier LICENSE), sauf les dossiers bacnet/ des exemples : des fichiers de bacnet-stack 1.8.0 sous leurs licences d'origine, dont les textes sont dans bacnet/license.

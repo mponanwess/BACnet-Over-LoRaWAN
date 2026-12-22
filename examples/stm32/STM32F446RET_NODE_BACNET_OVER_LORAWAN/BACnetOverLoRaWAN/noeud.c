@@ -9,13 +9,15 @@
  * Adapté de apps/server-mini de bacnet-stack 1.8.0, réduit à ce que le nœud
  * utilise : le I-Am de démarrage, Who-Is, Who-Has, ReadProperty,
  * ReadPropertyMultiple (h_rpm.c, copie corrigée), WriteProperty (la
- * sortie, sortie.c), le Reject des autres services confirmés, et
- * l'annonce régulière de la BLLL. Avec NOEUD_HEURE, TimeSynchronization
- * (16.7) règle l'horloge du Device (DM-TS-B, K.5.12) : sous Linux, un
- * décalage sur l'horloge du système (datetime-init.c de bacnet-stack), sans
- * la changer ; sur le STM32, apps/noeud-stm32/horloge.c. Avant, au réveil, l'heure du réseau LoRaWAN la règle en
- * UTC : la bibliothèque la fait demander par l'accès (DeviceTimeReq,
- * TS001-1.0.4 §5.9, p. 41), sans routeur.
+ * sortie, sortie.c, et son planning), le Reject des autres services
+ * confirmés, et l'annonce régulière de la BLLL. Avec NOEUD_HEURE,
+ * TimeSynchronization (16.7) règle l'horloge du Device (DM-TS-B, K.5.12) :
+ * sous Linux, un décalage sur l'horloge du système (datetime-init.c de
+ * bacnet-stack), sans la changer ; sur le STM32, apps/noeud-stm32/horloge.c.
+ * Avant, au réveil, l'heure du réseau LoRaWAN la règle en UTC : la
+ * bibliothèque la fait demander par l'accès (DeviceTimeReq, TS001-1.0.4
+ * §5.9, p. 41), sans routeur. Le Schedule de la sortie (planning.c) suit
+ * cette horloge.
  *
  * Usage : noeud <instance> [nom]   (par défaut : 1, noeud-<instance>)
  * Variable d'environnement : NOEUD_ANNONCE_TTL, durée de vie de l'annonce en
@@ -43,6 +45,9 @@
 
 #include "blll.h"
 #include "sortie.h"
+#if defined(NOEUD_HEURE)
+#include "planning.h"
+#endif
 
 /* Un seul tampon, comme dans server-mini */
 static uint8_t Rx_Buf[MAX_MPDU];
@@ -91,6 +96,14 @@ int main(int argc, char *argv[])
             SORTIE_INSTANCE);
         return EXIT_FAILURE;
     }
+#if defined(NOEUD_HEURE)
+    /* Le planning de la sortie, avant le nom du Device lui aussi */
+    if (!planning_init()) {
+        debug_printf("noeud: Schedule %u impossible à créer\n",
+            PLANNING_INSTANCE);
+        return EXIT_FAILURE;
+    }
+#endif
     if (!Device_Set_Object_Instance_Number((uint32_t)instance)) {
         debug_printf("noeud: instance %lu invalide (12.1.1)\n", instance);
         return EXIT_FAILURE;
@@ -154,13 +167,16 @@ int main(int argc, char *argv[])
         if (pdu_len > 0) {
             npdu_handler(&src, &Rx_Buf[0], pdu_len);
         }
-        /* Juste après une écriture éventuelle */
-        sortie_tache();
         /* Tâche d'une seconde, comme bacnet_basic.c:315-323 ; mstimer_reset
            avance d'un intervalle, sans dérive (mstimer.c:108) */
         if (mstimer_expired(&tache_seconde)) {
             mstimer_reset(&tache_seconde);
             datalink_maintenance_timer(1);
+#if defined(NOEUD_HEURE)
+            planning_tache();
+#endif
         }
+        /* Juste après une écriture éventuelle, du réseau ou du planning */
+        sortie_tache();
     }
 }

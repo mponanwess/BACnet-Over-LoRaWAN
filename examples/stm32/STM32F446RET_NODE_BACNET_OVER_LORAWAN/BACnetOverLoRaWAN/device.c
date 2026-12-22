@@ -9,7 +9,9 @@
  *
  * Trois objets : le Device, son Network Port (netport.c) et le Binary
  * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seuls quatre
- * propriétés du Binary Output s'écrivent (Device_Write_Property).
+ * propriétés du Binary Output s'écrivent (Device_Write_Property). Avec
+ * l'heure, un quatrième : le Schedule qui la commande (planning.c,
+ * schedule.c de bacnet-stack, SCHED-WS-I-B).
  * L'heure (DM-TS-B, K.5.12, p. 1107), si la plate-forme a une horloge
  * (NOEUD_HEURE) : Local_Time et Local_Date, lues sur l'horloge que
  * TimeSynchronization et l'heure du réseau règlent (main.c ; sous Linux,
@@ -44,6 +46,10 @@
 #include "bacnet/wp.h"
 
 #include "sortie.h"
+#if defined(NOEUD_HEURE)
+#include "bacnet/basic/object/schedule.h"
+#include "planning.h"
+#endif
 
 /* Valeurs choisies par le fabricant (12.11, point 5 validé) ; le modèle
    dépend de la plate-forme (NOEUD_MODELE) */
@@ -118,7 +124,8 @@ bool Device_Set_Object_Instance_Number(uint32_t object_id)
 
 /* Le nom doit pouvoir changer pour rester unique (12.1.1.4) : il est donné
    au démarrage. Au moins un caractère, tous imprimables, et pas celui d'un
-   autre objet du Device (12.1.1.2). La sortie est créée avant. */
+   autre objet du Device (12.1.1.2). La sortie et le planning sont créés
+   avant. */
 bool Device_Object_Name_ANSI_Init(const char *object_name)
 {
     BACNET_CHARACTER_STRING nom_port;
@@ -147,11 +154,17 @@ bool Device_Object_Name_ANSI_Init(const char *object_name)
         characterstring_ansi_same(&nom_sortie, object_name)) {
         return false;
     }
+#if defined(NOEUD_HEURE)
+    if (Schedule_Object_Name(PLANNING_INSTANCE, &nom_sortie) &&
+        characterstring_ansi_same(&nom_sortie, object_name)) {
+        return false;
+    }
+#endif
     memcpy(Object_Name, object_name, longueur + 1);
     return true;
 }
 
-/* Pour Who-Has : trois objets, le Device, son Network Port et la sortie */
+/* Pour Who-Has : le Device, son Network Port, la sortie et le planning */
 bool Device_Object_Name_Copy(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, BACNET_CHARACTER_STRING *object_name)
 {
@@ -162,6 +175,12 @@ bool Device_Object_Name_Copy(BACNET_OBJECT_TYPE object_type,
         return Binary_Output_Valid_Instance(object_instance) &&
             Binary_Output_Object_Name(object_instance, object_name);
     }
+#if defined(NOEUD_HEURE)
+    if (object_type == OBJECT_SCHEDULE) {
+        return Schedule_Valid_Instance(object_instance) &&
+            Schedule_Object_Name(object_instance, object_name);
+    }
+#endif
     if (object_type != OBJECT_DEVICE ||
         object_instance != Object_Instance_Number) {
         return false;
@@ -185,7 +204,16 @@ bool Device_Valid_Object_Name(const BACNET_CHARACTER_STRING *object_name,
             type = OBJECT_BINARY_OUTPUT;
             if (!Binary_Output_Object_Name(instance, &nom) ||
                 !characterstring_same(object_name, &nom)) {
+#if defined(NOEUD_HEURE)
+                instance = PLANNING_INSTANCE;
+                type = OBJECT_SCHEDULE;
+                if (!Schedule_Object_Name(instance, &nom) ||
+                    !characterstring_same(object_name, &nom)) {
+                    return false;
+                }
+#else
                 return false;
+#endif
             }
         }
     }
@@ -210,8 +238,13 @@ uint16_t Device_Vendor_Identifier(void)
     return BACNET_VENDOR_ID;
 }
 
-/* Object_List a trois éléments : le Device, son Network Port, la sortie */
+/* Object_List : le Device, son Network Port, la sortie, et avec l'heure,
+   le planning */
+#if defined(NOEUD_HEURE)
+#define NOMBRE_OBJETS 4U
+#else
 #define NOMBRE_OBJETS 3U
+#endif
 
 static int object_list_element(
     uint32_t object_instance, BACNET_ARRAY_INDEX index, uint8_t *apdu)
@@ -229,6 +262,12 @@ static int object_list_element(
         return encode_application_object_id(
             apdu, OBJECT_BINARY_OUTPUT, SORTIE_INSTANCE);
     }
+#if defined(NOEUD_HEURE)
+    if (index == 3) {
+        return encode_application_object_id(
+            apdu, OBJECT_SCHEDULE, PLANNING_INSTANCE);
+    }
+#endif
     return BACNET_STATUS_ERROR;
 }
 
@@ -282,6 +321,12 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
         }
         return Binary_Output_Read_Property(rpdata);
     }
+#if defined(NOEUD_HEURE)
+    if (rpdata->object_type == OBJECT_SCHEDULE &&
+        Schedule_Valid_Instance(rpdata->object_instance)) {
+        return planning_lire(rpdata);
+    }
+#endif
     if (rpdata->object_type != OBJECT_DEVICE ||
         rpdata->object_instance != Object_Instance_Number) {
         rpdata->error_class = ERROR_CLASS_OBJECT;
@@ -342,6 +387,9 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
             bitstring_set_bit(&bits, OBJECT_DEVICE, true);
             bitstring_set_bit(&bits, OBJECT_NETWORK_PORT, true);
             bitstring_set_bit(&bits, OBJECT_BINARY_OUTPUT, true);
+#if defined(NOEUD_HEURE)
+            bitstring_set_bit(&bits, OBJECT_SCHEDULE, true);
+#endif
             len = encode_application_bitstring(apdu, &bits);
             break;
         case PROP_OBJECT_LIST:
@@ -429,6 +477,15 @@ static bool propriete_presente(BACNET_OBJECT_TYPE object_type,
         if (object_property == PROP_PROPERTY_LIST) {
             return true;
         }
+#if defined(NOEUD_HEURE)
+    } else if (object_type == OBJECT_SCHEDULE &&
+        Schedule_Valid_Instance(object_instance)) {
+        Schedule_Property_Lists(&requises, &optionnelles, &proprietaires);
+        /* Property_List est encodée par planning_lire */
+        if (object_property == PROP_PROPERTY_LIST) {
+            return true;
+        }
+#endif
     } else {
         return false;
     }
@@ -444,7 +501,7 @@ bool Device_Objects_Property_List_Member(BACNET_OBJECT_TYPE object_type,
     return propriete_presente(object_type, object_instance, object_property);
 }
 
-/* Pour h_rpm.c et Device_Write_Property : les trois objets du Device */
+/* Pour h_rpm.c et Device_Write_Property : les objets du Device */
 bool Device_Valid_Object_Id(
     BACNET_OBJECT_TYPE object_type, uint32_t object_instance)
 {
@@ -452,14 +509,18 @@ bool Device_Valid_Object_Id(
                object_instance == Object_Instance_Number) ||
         (object_type == OBJECT_NETWORK_PORT &&
             Network_Port_Valid_Instance(object_instance)) ||
+#if defined(NOEUD_HEURE)
+        (object_type == OBJECT_SCHEDULE &&
+            Schedule_Valid_Instance(object_instance)) ||
+#endif
         (object_type == OBJECT_BINARY_OUTPUT &&
             Binary_Output_Valid_Instance(object_instance));
 }
 
 /* Pour h_rpm.c : les listes que parcourent ALL, REQUIRED et OPTIONAL
    (15.7.3.1.2, p. 743), rangées selon les codes R et O des tableaux 12-13
-   (Device : l'heure en optionnel), 12-8 (Binary Output, bo.c) et 12-71
-   (Network Port, netport.c). h_rpm.c saute lui-même Property_List. Un
+   (Device : l'heure en optionnel), 12-8 (Binary Output, bo.c), 12-28
+   (Schedule, schedule.c) et 12-71 (Network Port, netport.c). h_rpm.c saute lui-même Property_List. Un
    objet inconnu a des listes vides ; h_rpm.c le vérifie avant. */
 void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, struct special_property_list_t *pPropertyList)
@@ -483,6 +544,11 @@ void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
     } else if (object_type == OBJECT_BINARY_OUTPUT &&
         Binary_Output_Valid_Instance(object_instance)) {
         Binary_Output_Property_Lists(&requises, &optionnelles, &proprietaires);
+#if defined(NOEUD_HEURE)
+    } else if (object_type == OBJECT_SCHEDULE &&
+        Schedule_Valid_Instance(object_instance)) {
+        Schedule_Property_Lists(&requises, &optionnelles, &proprietaires);
+#endif
     }
     pPropertyList->Required.pList = requises;
     pPropertyList->Required.count = property_list_count(requises);
@@ -546,9 +612,9 @@ static bool ecrire_sortie(BACNET_WRITE_PROPERTY_DATA *wp_data)
 }
 
 /**
- * @brief Écrit une propriété, pour handler_write_property. Le Device et
- * son Network Port sont en lecture seule ; l'heure se règle par
- * TimeSynchronization (16.7).
+ * @brief Écrit une propriété, pour handler_write_property, et pour le
+ * planning, qui écrit la sortie. Le Device et son Network Port sont en
+ * lecture seule ; l'heure se règle par TimeSynchronization (16.7).
  * @return true si l'écriture a réussi ; sinon la raison est dans wp_data
  * (15.9.1.3)
  */
@@ -571,6 +637,11 @@ bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
     if (wp_data->object_type == OBJECT_BINARY_OUTPUT) {
         return ecrire_sortie(wp_data);
     }
+#if defined(NOEUD_HEURE)
+    if (wp_data->object_type == OBJECT_SCHEDULE) {
+        return planning_ecrire(wp_data);
+    }
+#endif
     wp_data->error_class = ERROR_CLASS_PROPERTY;
     wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
     return false;
