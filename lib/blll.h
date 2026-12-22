@@ -13,6 +13,7 @@
 
 #include "bacnet/bacaddr.h"
 #include "bacnet/bacdef.h"
+#include "bacnet/datetime.h"
 #include "bacnet/npdu.h"
 
 /* Règle SCHC « non compressé » : toute trame part sur ce FPort
@@ -56,13 +57,34 @@
 #error "BLLL_ANNONCE_TTL : de 2 à 65535 secondes"
 #endif
 
+/* Attente après une trame de groupe, en secondes : tous les nœuds la
+   reçoivent au même instant (downlink multicast) ; leurs uplinks attendent
+   un délai pseudo-aléatoire de 0 à BLLL_ATTENTE_GROUPE_MAX secondes, pour
+   ne pas partir ensemble (TS001-1.0.4 l. 294-295, p. 7 : éviter la
+   synchronisation des populations d'appareils). */
+#ifndef BLLL_ATTENTE_GROUPE_MAX
+#define BLLL_ATTENTE_GROUPE_MAX 4U
+#endif
+#if (BLLL_ATTENTE_GROUPE_MAX > 3600)
+#error "BLLL_ATTENTE_GROUPE_MAX : de 0 à 3600 secondes"
+#endif
+
 /* En-tête de toute trame descendante, diffusée ou adressée : la fonction,
    puis la VMAC de l'auteur ; le downlink ne va qu'à un DevEUI, donc pas de
    VMAC de destination (Q5) */
 #define BLLL_ENTETE_DESCENTE (1U + BLLL_VMAC_TAILLE)
 
-/* Plus grande trame : en-tête adressé (7 octets) + NPDU de 227 octets (Q4) */
-#define BLLL_TRAME_MAX 234U
+/* Plus grande trame : en-tête adressé (7 octets) + NPDU de 501 octets, soit
+   un APDU de 480 octets et le plus long NPCI (21 octets) (135-2020,
+   tableau 6-1 et 20.1.2.5). Réglable à la construction : 234 pour le
+   plafond 228 (NPDU de 227, APDU de 206, Q4). De 78 (APDU de 50,
+   5.2.1.2 c) à 1504 (NPDU de 1497, tableau 6-1). */
+#ifndef BLLL_TRAME_MAX
+#define BLLL_TRAME_MAX 508U
+#endif
+#if (BLLL_TRAME_MAX < 78) || (BLLL_TRAME_MAX > 1504)
+#error "BLLL_TRAME_MAX : de 78 à 1504 octets"
+#endif
 
 /* Résultat de la lecture d'une trame, descendante ou montante */
 typedef enum {
@@ -235,5 +257,17 @@ bool blll_acces_deveui(uint8_t deveui[BLLL_DEVEUI_TAILLE]);
    copiée : l'accès peut réutiliser son tampon au retour. */
 void blll_receive_frame(uint8_t fport, const uint8_t *octets,
     uint16_t longueur);
+
+/* L'heure du réseau LoRaWAN, demandée au réveil du nœud (DeviceTimeReq,
+   TS001-1.0.4 §5.9, p. 41), en UTC. Avec un rappel, l'accès la demande avec
+   chaque trame jusqu'à la recevoir, puis la remet à la bibliothèque, qui la
+   passe à l'application. Sans rappel, rien n'est demandé. */
+typedef void (*blll_heure_cb)(BACNET_DATE *date, BACNET_TIME *heure);
+/* Fournie par la bibliothèque, appelée par l'application avant blll_init */
+void blll_heure_set_callback(blll_heure_cb rappel);
+/* Interface B, dans l'autre sens : fournies par la bibliothèque, appelées
+   par l'accès. true tant que l'heure est voulue et pas encore reçue. */
+bool blll_heure_voulue(void);
+void blll_receive_heure(BACNET_DATE *date, BACNET_TIME *heure);
 
 #endif

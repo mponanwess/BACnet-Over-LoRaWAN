@@ -55,6 +55,13 @@ const char *at_line(size_t index);
 /* The first line of the answer that contains text, or NULL. */
 const char *at_find(const char *text);
 
+/*
+ * When the last line of the answer arrived, on the clock of at_send(). A
+ * short answer is reported QUIET_MS later: AT+RTC=UTCMS uses it to give the
+ * time of the module as it is now.
+ */
+uint64_t at_answer_ms(void);
+
 /* The first line of the answer that reports a refusal, or NULL. */
 const char *at_refusal(void);
 
@@ -70,11 +77,16 @@ bool at_parse_link(int *rssi, double *snr);
 /*
  * A downlink received by the module, in the answer to a frame (class A) or
  * at any time (class C): "+MSG: PORT: 1; RX: "0800…"", then its RXWIN line
- * with RSSI and SNR, then "Done". hex is the payload, in uppercase.
+ * with RSSI and SNR, then "Done". hex is the payload, in uppercase. A
+ * downlink to the multicast group of AT+LW=MC starts with one more line,
+ * "+MSG: MULTICAST" (measured on 2026-12-22).
  */
 typedef void (*at_downlink_cb)(
     unsigned fport, const char *hex, bool link_known, int rssi, double snr);
 
 void at_set_downlink_handler(at_downlink_cb handler);
+
+/* In the downlink handler: true if that downlink came to the group. */
+bool at_downlink_multicast(void);
 
 #endif /* LORA_MODEM_AT_H */

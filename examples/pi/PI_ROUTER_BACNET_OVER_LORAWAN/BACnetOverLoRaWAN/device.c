@@ -9,10 +9,11 @@
  * bibliothèque d'objets (sa table par défaut, device.c:1260-1265).
  *
  * Copie de apps/noeud/device.c. Changements : le modèle « routeur », deux
- * Network Port au lieu d'un, le Max_APDU de BACnet/IP, WriteProperty (seul
- * Network_Number des ports est modifiable) et ReinitializeDevice (16.4 :
- * COLDSTART, WARMSTART, ACTIVATE_CHANGES ; main.c les exécute après le
- * SimpleACK).
+ * Network Port au lieu d'un, le Max_APDU de BACnet/IP, WriteProperty
+ * (Network_Number des ports et les propriétés de la synchronisation de
+ * l'heure), ReinitializeDevice (16.4 : COLDSTART, WARMSTART,
+ * ACTIVATE_CHANGES ; main.c les exécute après le SimpleACK), et les
+ * propriétés de temps du Device, portées par temps.c.
  *
  * Fichier d'origine : ports/atmega328/device.c de bacnet-stack 1.8.0
  * @author Steve Karg <skarg@users.sourceforge.net>
@@ -35,6 +36,7 @@
 #include "bacnet/rp.h"
 #include "bacnet/version.h"
 #include "bacnet/wp.h"
+#include "temps.h"
 
 /* Valeurs choisies par le fabricant (12.11, point 5 validé) */
 #define MODEL_NAME "routeur"
@@ -328,7 +330,16 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
             len = encode_application_unsigned(apdu, DATABASE_REVISION);
             break;
         case PROP_PROPERTY_LIST:
-            len = property_list_encode(rpdata, Proprietes_Requises, NULL, NULL);
+            len = property_list_encode(
+                rpdata, Proprietes_Requises, Temps_Proprietes, NULL);
+            break;
+        case PROP_LOCAL_TIME:
+        case PROP_LOCAL_DATE:
+        case PROP_TIME_SYNCHRONIZATION_RECIPIENTS:
+        case PROP_TIME_SYNCHRONIZATION_INTERVAL:
+        case PROP_ALIGN_INTERVALS:
+        case PROP_INTERVAL_OFFSET:
+            len = temps_read_property(rpdata);
             break;
         default:
             rpdata->error_class = ERROR_CLASS_PROPERTY;
@@ -353,15 +364,16 @@ bool Device_Objects_Property_List_Member(BACNET_OBJECT_TYPE object_type,
     }
     if (object_type == OBJECT_DEVICE &&
         object_instance == Object_Instance_Number) {
-        return property_list_member(Proprietes_Requises, object_property);
+        return property_lists_member(
+            Proprietes_Requises, Temps_Proprietes, NULL, object_property);
     }
     return false;
 }
 
 /**
- * @brief Écrit une propriété, pour handler_write_property : seul
- * Network_Number des Network Port est modifiable ; les propriétés du Device
- * sont en lecture seule (15.9).
+ * @brief Écrit une propriété, pour handler_write_property : Network_Number
+ * des Network Port, et les propriétés du Device que temps.c porte ; les
+ * autres sont en lecture seule (15.9).
  * @return true si l'écriture réussit ; sinon la raison est dans wp_data
  * (15.9.1.3)
  */
@@ -379,6 +391,9 @@ bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
         wp_data->error_class = ERROR_CLASS_OBJECT;
         wp_data->error_code = ERROR_CODE_UNKNOWN_OBJECT;
         return false;
+    }
+    if (property_list_member(Temps_Proprietes, wp_data->object_property)) {
+        return temps_write_property(wp_data);
     }
     wp_data->error_class = ERROR_CLASS_PROPERTY;
     wp_data->error_code =

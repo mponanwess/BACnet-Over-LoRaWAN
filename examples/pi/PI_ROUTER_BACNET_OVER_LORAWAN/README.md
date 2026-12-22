@@ -1,7 +1,9 @@
 # 1. Qu'est-ce que c'est ?
 Le routeur BACnet Over LoRaWAN sur un Raspberry Pi : BACnet/IP sur le port Ethernet (réseau 1), les nœuds LoRaWAN par l'application TTN (réseau 2). Yabe, sur un PC branché au port Ethernet, voit le routeur (Device 9001) et les nœuds derrière lui.
 
-Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, lib/trame.c). L'accès au serveur LoRaWAN est [BACnetOverLoRaWAN/acces-ttn.c](BACnetOverLoRaWAN/acces-ttn.c) : The Things Network par MQTT. Pour un autre serveur LoRaWAN, remplacer ce fichier.
+Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, lib/schc.c, lib/schc.h, lib/trame.c). L'accès au serveur LoRaWAN est [BACnetOverLoRaWAN/acces-ttn.c](BACnetOverLoRaWAN/acces-ttn.c) : The Things Network par MQTT. Pour un autre serveur LoRaWAN, remplacer ce fichier.
+
+Il donne aussi l'heure aux nœuds (TimeSynchronization), à leur arrivée puis chaque jour à 03:30, dans le fuseau de TZ (Europe/Paris par défaut, ROUTEUR_TZ dans .env pour un autre).
 
 # 2. Prérequis
 	* Docker sur le Pi, et un accès à Internet
@@ -14,9 +16,13 @@ Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, 
 		TTN_MQTT_HOST=eu1.cloud.thethings.network
 		TTN_MQTT_USER=<application>@ttn
 		TTN_API_KEY=<clé d'API de l'application>
+		TTN_GROUPE=<ID de l'appareil multicast>
+		TTN_PASSERELLE=<ID de la passerelle qui l'émet>
+
+	Les deux dernières lignes vont ensemble et sont facultatives : avec elles, une diffusion part en un seul downlink multicast (étape 1 du README principal) ; le serveur ne sait pas quelle passerelle atteint les membres du groupe, il faut la nommer. Sans elles, une copie part vers chaque nœud déjà entendu.
 
 3. Lancer : `docker compose up -d --build`
 4. Logs : `docker logs -f routeur`
 
 # 4. Yabe
-Sur le PC : Add device > BACnet/IP sur l'adresse Ethernet du PC. Mettre le délai de Yabe à 10 s (Options > Settings > DefaultTimeout = 10000) : un nœud répond en quelques secondes. Un nœud apparaît après sa première trame (I-Am du démarrage).
+Sur le PC : Add device > BACnet/IP sur l'adresse Ethernet du PC. Mettre le délai de Yabe à 60 s (Options > Settings > DefaultTimeout = 60000) : un nœud répond en quelques secondes en DR5, en jusqu'à 45 s en DR0. Avec le groupe multicast, un Who-Is trouve tous les nœuds ; sans lui, un nœud n'apparaît qu'après sa première trame (I-Am du démarrage).

@@ -13,6 +13,13 @@ services:
     command: ["9001"]
     environment:
       BACNET_IFACE: eth0
+      # Fuseau de l'heure donnée aux nœuds (TimeSynchronization, heure locale)
+      TZ: ${ROUTEUR_TZ:-Europe/Paris}
       TTN_MQTT_HOST: ${TTN_MQTT_HOST}
       TTN_MQTT_USER: ${TTN_MQTT_USER}
       TTN_API_KEY: ${TTN_API_KEY}
+      # Diffusion en un seul downlink multicast : l'ID de l'appareil
+      # multicast (ABP, classe C, RX2 en DR3) et celui de la passerelle qui
+      # l'émet. Vides : une copie par nœud connu du hub.
+      TTN_GROUPE: ${TTN_GROUPE:-}
+      TTN_PASSERELLE: ${TTN_PASSERELLE:-}

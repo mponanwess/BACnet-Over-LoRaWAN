@@ -1,7 +1,8 @@
 /**
  * @file
- * @brief BLLL : envoi et réception des trames, attente du join, annonce
- * régulière, et les datalink_* de bacnet-stack.
+ * @brief BLLL : envoi et réception des trames, entières ou en fragments
+ * SCHC, attente du join, attente pseudo-aléatoire après une trame de
+ * groupe, annonce régulière, et les datalink_* de bacnet-stack.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -10,10 +11,12 @@
 #include "bacnet/bacdef.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/sys/debug.h"
+#include "bacnet/basic/sys/mstimer.h"
 #include "bacnet/datalink/datalink.h"
 #include "bacnet/npdu.h"
 
 #include "blll.h"
+#include "schc.h"
 
 /* File d'envoi : les trames que l'accès ne peut pas encore prendre, avant
    le join ou pendant qu'une trame attend son compte rendu (TS001 3.3.6,
@@ -41,6 +44,13 @@ static unsigned Envois_Nombre;
 /* La première trame après le join part en confirmé (TS001 6.2.7) */
 static bool Premiere_Envoyee;
 
+/* Fragmentation SCHC (schc.h), un paquet à la fois dans chaque sens : une
+   trame plus grande que la taille permise part en fragments sur le FPort
+   20, avant les trames de la file ; les fragments d'un downlink arrivent
+   sur le FPort 21 */
+static SCHC_EMETTEUR Emetteur;
+static SCHC_RECEPTEUR Recepteur;
+
 /* Trames reçues en attente de datalink_receive, comme la file de ZigBee
    (BZLL_RECEIVE_PACKET_COUNT, h_bzll.c:42-44). Une place suffit : l'accès
    remet au plus une trame par appel de blll_acces_task, et blll_receive la
@@ -66,6 +76,18 @@ static unsigned Recues_Nombre;
 static uint16_t Annonce_Ttl = BLLL_ANNONCE_TTL;
 static uint16_t Annonce_Dans;
 
+/* Après une trame de groupe, rien ne part pendant un délai tiré au hasard,
+   en millisecondes, de 0 à BLLL_ATTENTE_GROUPE_MAX secondes (blll.h) : son
+   échéance, et si elle court (une mstimer de 0 ms n'expire jamais,
+   mstimer.c:162-171). Décompté en millisecondes : à la seconde près, les
+   nœuds, réveillés ensemble par la même trame de groupe, repartaient
+   ensemble (essai S du 2026-12-22). L'état du générateur pseudo-aléatoire
+   est semé par ma VMAC : une suite différente pour chaque nœud, comme pour
+   les renvois de TS001-1.0.4 (l. 1593-1595, p. 49). */
+static struct mstimer Attente_Groupe;
+static bool Attente_En_Cours;
+static uint32_t Hasard;
+
 /* Ma VMAC : l'instance du Device, comme pour ZigBee (h_bzll.c:553) */
 static uint32_t ma_vmac(void)
 {
@@ -82,6 +104,29 @@ static void adresse_depuis_vmac(BACNET_ADDRESS *adresse, uint32_t vmac)
 }
 
 /**
+ * @brief Tire le prochain nombre pseudo-aléatoire : xorshift32 (Marsaglia,
+ * « Xorshift RNGs », 2003), jamais nul si l'état ne l'est pas.
+ */
+static uint32_t hasard(void)
+{
+    Hasard ^= Hasard << 13;
+    Hasard ^= Hasard >> 17;
+    Hasard ^= Hasard << 5;
+    return Hasard;
+}
+
+/**
+ * @brief Si l'attente après une trame de groupe court encore.
+ */
+static bool en_attente(void)
+{
+    if (Attente_En_Cours && mstimer_expired(&Attente_Groupe)) {
+        Attente_En_Cours = false;
+    }
+    return Attente_En_Cours;
+}
+
+/**
  * @brief Un uplink est parti : le serveur réseau et le hub savent que le
  * nœud est là (TS001 l. 2275-2283) ; l'annonce attend T/2 de plus.
  */
@@ -91,13 +136,13 @@ static void uplink_parti(void)
 }
 
 /**
- * @brief Remet une trame à l'accès ; la première après le join part en
- * confirmé (TS001 6.2.7), les suivantes en non confirmé (Q7).
+ * @brief Remet une trame, ou un fragment, à l'accès ; le premier uplink
+ * après le join part en confirmé (TS001 6.2.7), les suivants en non
+ * confirmé (Q7).
  */
-static bool emettre(const uint8_t *trame, uint16_t longueur)
+static bool emettre(uint8_t fport, const uint8_t *octets, uint16_t longueur)
 {
-    if (!blll_acces_send(
-            BLLL_FPORT_NON_COMPRESSE, trame, longueur, !Premiere_Envoyee)) {
+    if (!blll_acces_send(fport, octets, longueur, !Premiere_Envoyee)) {
         return false;
     }
     Premiere_Envoyee = true;
@@ -106,18 +151,73 @@ static bool emettre(const uint8_t *trame, uint16_t longueur)
 }
 
 /**
- * @brief Fait partir les trames de la file, la plus ancienne d'abord, tant
- * que l'accès est prêt.
+ * @brief Envoie le prochain fragment du paquet en cours, coupé à la taille
+ * permise à cet instant. Refusé par l'accès prêt, le paquet est abandonné :
+ * comme une trame, il ne passerait pas mieux plus tard.
+ */
+static bool emettre_fragment(void)
+{
+    static uint8_t fragment[SCHC_ENTETE + SCHC_RCS + SCHC_PAQUET_MAX];
+    uint16_t taille_max = blll_acces_max_payload();
+    uint16_t longueur;
+
+    if (taille_max > sizeof(fragment)) {
+        taille_max = sizeof(fragment);
+    }
+    longueur = schc_emetteur_fragment(&Emetteur, fragment, taille_max);
+    if (longueur != 0 &&
+        emettre(BLLL_FPORT_FRAGMENT_MONTEE, fragment, longueur)) {
+        schc_emetteur_parti(&Emetteur);
+        debug_printf("blll: fragment FCN %u, %u octets\n",
+            (unsigned)(fragment[0] & SCHC_FCN_DERNIER), (unsigned)longueur);
+        return true;
+    }
+    debug_printf("blll: fragment refusé (%u octets permis), paquet "
+                 "abandonné\n",
+        (unsigned)taille_max);
+    schc_emetteur_abandon(&Emetteur);
+    return false;
+}
+
+/**
+ * @brief Fait partir une trame : entière sur le FPort 22 si elle tient
+ * dans la taille permise à cet instant, sinon en fragments SCHC, à
+ * commencer par le premier.
+ */
+static bool partir(const uint8_t *trame, uint16_t longueur)
+{
+    if (longueur <= blll_acces_max_payload()) {
+        return emettre(BLLL_FPORT_NON_COMPRESSE, trame, longueur);
+    }
+    if (!schc_emetteur_debut(&Emetteur, trame, longueur)) {
+        return false;
+    }
+    debug_printf("blll: trame de %u octets en fragments, %u octets permis\n",
+        (unsigned)longueur, (unsigned)blll_acces_max_payload());
+    return emettre_fragment();
+}
+
+/**
+ * @brief Fait partir, tant que l'accès est prêt et hors de l'attente après
+ * une trame de groupe, les fragments du paquet en cours, puis les trames de
+ * la file, la plus ancienne d'abord.
  */
 static void vider_file(void)
 {
     const struct envoi *tete;
 
-    while (Envois_Nombre != 0 && blll_acces_pret()) {
+    while (!en_attente() && blll_acces_pret()) {
+        if (schc_emetteur_en_cours(&Emetteur)) {
+            (void)emettre_fragment();
+            continue;
+        }
+        if (Envois_Nombre == 0) {
+            break;
+        }
         tete = &Envois[Envois_Premiere];
         Envois_Premiere = (Envois_Premiere + 1U) % BLLL_ENVOI_PLACES;
         Envois_Nombre--;
-        if (emettre(tete->trame, tete->longueur)) {
+        if (partir(tete->trame, tete->longueur)) {
             debug_printf("blll: trame de %u octets sortie de la file "
                          "(%u encore)\n",
                 (unsigned)tete->longueur, Envois_Nombre);
@@ -132,16 +232,18 @@ static void vider_file(void)
 }
 
 /**
- * @brief Envoie une trame, ou la met en file si l'accès n'est pas prêt.
+ * @brief Envoie une trame, ou la met en file si l'accès n'est pas prêt ou
+ * pendant l'attente après une trame de groupe.
  */
 static bool envoyer(const uint8_t *trame, uint16_t longueur)
 {
     struct envoi *place;
 
-    /* Les trames en file partent les premières */
+    /* Le paquet en cours et les trames en file partent les premiers : prêt
+       au retour, l'accès n'a plus rien d'autre à envoyer */
     vider_file();
-    if (Envois_Nombre == 0 && blll_acces_pret()) {
-        return emettre(trame, longueur);
+    if (Envois_Nombre == 0 && !en_attente() && blll_acces_pret()) {
+        return partir(trame, longueur);
     }
     if (Envois_Nombre == BLLL_ENVOI_PLACES) {
         debug_printf("blll: file d'envoi pleine, trame de %u octets jetée\n",
@@ -153,7 +255,9 @@ static bool envoyer(const uint8_t *trame, uint16_t longueur)
     place->longueur = longueur;
     Envois_Nombre++;
     debug_printf("blll: %s, trame de %u octets en file (%u sur %u)\n",
-        blll_acces_joined() ? "accès occupé" : "pas encore de join",
+        en_attente()          ? "attente après une trame de groupe"
+            : blll_acces_joined() ? "accès occupé"
+                                  : "pas encore de join",
         (unsigned)longueur, Envois_Nombre, (unsigned)BLLL_ENVOI_PLACES);
     return true;
 }
@@ -171,9 +275,16 @@ bool blll_init(const char *ifname)
     Envois_Premiere = 0;
     Envois_Nombre = 0;
     Premiere_Envoyee = false;
+    schc_emetteur_init(&Emetteur);
+    schc_recepteur_init(&Recepteur);
     Recues_Premiere = 0;
     Recues_Nombre = 0;
     Annonce_Dans = 0;
+    Attente_En_Cours = false;
+    /* Semé par la VMAC, mélangée (hachage multiplicatif de Knuth) : des
+       VMAC voisines donnent des suites différentes ; jamais nul, car
+       vmac + 1 n'est pas nul et le multiplicateur est impair */
+    Hasard = (uint32_t)((vmac + 1UL) * 2654435761UL);
     debug_printf("blll: VMAC %06lX, annonce après %u s de silence "
                  "(durée de vie %u s)\n",
         (unsigned long)vmac, (unsigned)(Annonce_Ttl / 2U),
@@ -185,7 +296,6 @@ int blll_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
     uint8_t *pdu, unsigned pdu_len)
 {
     uint8_t trame[BLLL_TRAME_MAX];
-    uint16_t taille_max = blll_acces_max_payload();
     uint16_t longueur = 0;
     uint32_t vmac_destination;
     bool diffusion;
@@ -212,20 +322,19 @@ int blll_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
             (unsigned)dest->mac_len);
         return -1;
     }
-    if (taille_max > sizeof(trame)) {
-        taille_max = sizeof(trame);
-    }
+    /* Seule BLLL_TRAME_MAX limite la trame : plus grande que la taille
+       permise au moment de partir, elle partira en fragments */
     if (pdu_len <= UINT16_MAX) {
         longueur = diffusion
             ? blll_trame_diffusion(
-                  trame, taille_max, ma_vmac(), pdu, (uint16_t)pdu_len)
-            : blll_trame_adressee(trame, taille_max, ma_vmac(),
+                  trame, sizeof(trame), ma_vmac(), pdu, (uint16_t)pdu_len)
+            : blll_trame_adressee(trame, sizeof(trame), ma_vmac(),
                   vmac_destination, pdu, (uint16_t)pdu_len);
     }
     if (longueur == 0) {
         debug_printf(
             "blll: trame refusée, NPDU de %u octets, trame max %u octets\n",
-            pdu_len, (unsigned)taille_max);
+            pdu_len, (unsigned)sizeof(trame));
         return -1;
     }
     if (!envoyer(trame, longueur)) {
@@ -234,21 +343,19 @@ int blll_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
     return (int)pdu_len;
 }
 
-void blll_receive_frame(uint8_t fport, const uint8_t *octets,
-    uint16_t longueur)
+/**
+ * @brief Lit une trame descendante entière, arrivée sur le FPort 22 ou
+ * recollée par SCHC, et garde son NPDU pour blll_receive.
+ */
+static void trame_recue(const uint8_t *octets, uint16_t longueur)
 {
     uint8_t fonction = 0;
     uint32_t vmac = 0;
     const uint8_t *npdu = NULL;
     uint16_t npdu_longueur = 0;
     struct reception *place;
+    unsigned long delai;
 
-    /* Seule la règle « non compressé » existe pour l'instant ; les règles
-       20 et 21 viendront avec le découpage (Q5) */
-    if (fport != BLLL_FPORT_NON_COMPRESSE) {
-        debug_printf("blll: FPort %u, trame jetée\n", (unsigned)fport);
-        return;
-    }
     switch (blll_trame_lire(
         octets, longueur, &fonction, &vmac, &npdu, &npdu_longueur)) {
         case BLLL_LECTURE_OK:
@@ -290,6 +397,60 @@ void blll_receive_frame(uint8_t fport, const uint8_t *octets,
     debug_printf("blll: trame %s de %06lX, NPDU de %u octets\n",
         (fonction == BLLL_FONCTION_DIFFUSION) ? "diffusée" : "adressée",
         (unsigned long)vmac, (unsigned)npdu_longueur);
+    if (fonction == BLLL_FONCTION_DIFFUSION) {
+        /* Une trame de groupe : les autres nœuds l'ont reçue au même
+           instant, mes réponses attendent un délai tiré au hasard */
+        delai = hasard() % ((BLLL_ATTENTE_GROUPE_MAX * 1000UL) + 1UL);
+        mstimer_set(&Attente_Groupe, delai);
+        Attente_En_Cours = (delai != 0);
+        debug_printf("blll: trame de groupe, envois retenus %lu ms\n", delai);
+    }
+}
+
+void blll_receive_frame(uint8_t fport, const uint8_t *octets,
+    uint16_t longueur)
+{
+    const uint8_t *trame = NULL;
+    uint16_t trame_longueur = 0;
+
+    /* Règle 22 : une trame entière ; règle 21 : un fragment de downlink.
+       Rien ne doit arriver sur la 20 : en No-ACK, il n'y a aucun message
+       de contrôle (RFC 9011 §5.2) */
+    if (fport == BLLL_FPORT_NON_COMPRESSE) {
+        trame_recue(octets, longueur);
+    } else if (fport == BLLL_FPORT_FRAGMENT_DESCENTE) {
+        if (schc_recepteur_fragment(&Recepteur, octets, longueur, &trame,
+                &trame_longueur) == SCHC_RECU_COMPLET) {
+            trame_recue(trame, trame_longueur);
+        }
+    } else {
+        debug_printf("blll: FPort %u, trame jetée\n", (unsigned)fport);
+    }
+}
+
+/* L'heure du réseau : le rappel de l'application, et si elle l'a reçue.
+   blll_init ne les remet pas : le rappel est donné avant. */
+static blll_heure_cb Heure_Rappel;
+static bool Heure_Recue;
+
+void blll_heure_set_callback(blll_heure_cb rappel)
+{
+    Heure_Rappel = rappel;
+    Heure_Recue = false;
+}
+
+bool blll_heure_voulue(void)
+{
+    return (Heure_Rappel != NULL) && !Heure_Recue;
+}
+
+void blll_receive_heure(BACNET_DATE *date, BACNET_TIME *heure)
+{
+    if ((Heure_Rappel == NULL) || (date == NULL) || (heure == NULL)) {
+        return;
+    }
+    Heure_Recue = true;
+    Heure_Rappel(date, heure);
 }
 
 uint16_t blll_receive(BACNET_ADDRESS *src, uint8_t *pdu, uint16_t max_pdu,
@@ -298,8 +459,15 @@ uint16_t blll_receive(BACNET_ADDRESS *src, uint8_t *pdu, uint16_t max_pdu,
     const struct reception *place;
 
     /* L'accès ne tourne que si rien n'attend : une trame déjà reçue part
-       tout de suite */
+       tout de suite. Si un envoi attend la fin de l'attente après une
+       trame de groupe, l'accès rend la main à cette fin : l'envoi part à
+       l'instant tiré, pas au prochain réveil, commun à tous les nœuds */
     if (Recues_Nombre == 0) {
+        if (en_attente() &&
+            (Envois_Nombre != 0 || schc_emetteur_en_cours(&Emetteur)) &&
+            mstimer_remaining(&Attente_Groupe) < timeout) {
+            timeout = (unsigned)mstimer_remaining(&Attente_Groupe);
+        }
         blll_acces_task(timeout);
     }
     vider_file();
@@ -336,6 +504,8 @@ void blll_maintenance_timer(uint16_t seconds)
     uint16_t taille_max = blll_acces_max_payload();
     uint16_t longueur;
 
+    /* Inactivity Timer du paquet SCHC en cours de réception */
+    schc_recepteur_minuterie(&Recepteur, seconds);
     if (Annonce_Dans == 0) {
         return;
     }
@@ -343,9 +513,9 @@ void blll_maintenance_timer(uint16_t seconds)
         Annonce_Dans = (uint16_t)(Annonce_Dans - seconds);
         return;
     }
-    /* Une trame attend dans la file : en partant, elle relancera le
-       compteur, l'annonce est inutile */
-    if (Envois_Nombre != 0) {
+    /* Une trame attend dans la file, ou des fragments : en partant, ils
+       relanceront le compteur, l'annonce est inutile */
+    if (Envois_Nombre != 0 || schc_emetteur_en_cours(&Emetteur)) {
         return;
     }
     if (taille_max > sizeof(trame)) {

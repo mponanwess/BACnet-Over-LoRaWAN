@@ -1,8 +1,9 @@
 /**
  * @file
  * @brief Fonction de hub de la BLLL : table VMAC <-> DevEUI, réception des
- * uplinks pour le client, envoi de ses messages en downlink. Les datalink_*
- * de bacnet-stack côté client sont dans hub-datalink.c.
+ * uplinks pour le client, envoi de ses messages en downlink, entiers ou en
+ * fragments SCHC. Les datalink_* de bacnet-stack côté client sont dans
+ * hub-datalink.c.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,6 +15,7 @@
 #include "bacnet/npdu.h"
 
 #include "hub.h"
+#include "schc.h"
 
 /* Table des nœuds connus. La plus récente gagne : toute entrée qui a la
    même VMAC ou le même DevEUI qu'un nouvel uplink est remplacée (O.6.1,
@@ -21,6 +23,8 @@
 struct noeud {
     uint32_t vmac;
     uint8_t deveui[BLLL_DEVEUI_TAILLE];
+    /* DTag du dernier downlink fragmenté vers ce nœud */
+    uint8_t dtag;
 };
 
 static struct noeud Noeuds[BLLL_HUB_NOEUDS];
@@ -32,6 +36,32 @@ static uint32_t Recue_Vmac;
 static uint16_t Recue_Longueur;
 static uint8_t Recue_Npdu[BLLL_TRAME_MAX - BLLL_ENTETE_DIFFUSION];
 static bool Recue_Pleine;
+
+/* Reconstitution des uplinks fragmentés (schc.h) : une par nœud qui envoie
+   un paquet, repérée par son DevEUI, puisque la VMAC n'est connue qu'une
+   fois la trame recollée. Celle d'un nœud qui n'a rien en cours sert au
+   prochain qui commence un paquet. */
+struct reconstitution {
+    uint8_t deveui[BLLL_DEVEUI_TAILLE];
+    SCHC_RECEPTEUR recepteur;
+};
+
+static struct reconstitution Reconstitutions[BLLL_HUB_NOEUDS];
+
+/* Découpage des downlinks trop grands : tous les fragments d'un message
+   sont remis d'un coup à l'accès, à la suite, et partent dans cet ordre :
+   l'accès simulé les met dans la file du réseau, l'accès TTN les publie
+   un à un, chacun au down/sent du précédent. Le DTag
+   change à chaque message vers un même nœud, et vers le groupe. Tant que
+   l'accès fait d'une diffusion une copie par nœud (TTN, simulateur), un
+   message de groupe ne se glisse jamais entre les fragments d'un message
+   adressé (RFC 9011 §5.6) ; un vrai multicast demanderait un FPort à part
+   pour les fragments de groupe (RFC 8724 §8.2.4). */
+static SCHC_EMETTEUR Emetteur;
+static uint8_t Dtag_Groupe;
+
+/* Le rappel de l'application quand un nœud est appris (hub.h) */
+static blll_hub_appris_t Rappel_Appris;
 
 /* VMAC du client : l'instance de son Device, comme pour le nœud (H.7.2) */
 static uint32_t ma_vmac(void)
@@ -63,16 +93,43 @@ static const char *texte_deveui(
     return texte;
 }
 
-static const uint8_t *trouver(uint32_t vmac)
+static struct noeud *trouver(uint32_t vmac)
 {
     unsigned i;
 
     for (i = 0; i < Noeuds_Nombre; i++) {
         if (Noeuds[i].vmac == vmac) {
-            return Noeuds[i].deveui;
+            return &Noeuds[i];
         }
     }
     return NULL;
+}
+
+/**
+ * @brief La reconstitution du nœud de ce DevEUI ; à défaut, une qui n'a
+ * rien en cours, et qui lui est donnée.
+ * @return NULL si toutes ont un paquet en cours
+ */
+static SCHC_RECEPTEUR *recepteur_de(const uint8_t *deveui)
+{
+    struct reconstitution *libre = NULL;
+    unsigned i;
+
+    for (i = 0; i < BLLL_HUB_NOEUDS; i++) {
+        if (memcmp(Reconstitutions[i].deveui, deveui, BLLL_DEVEUI_TAILLE) ==
+            0) {
+            return &Reconstitutions[i].recepteur;
+        }
+        if (libre == NULL && !Reconstitutions[i].recepteur.en_cours) {
+            libre = &Reconstitutions[i];
+        }
+    }
+    if (libre == NULL) {
+        return NULL;
+    }
+    memcpy(libre->deveui, deveui, BLLL_DEVEUI_TAILLE);
+    schc_recepteur_init(&libre->recepteur);
+    return &libre->recepteur;
 }
 
 /**
@@ -117,9 +174,18 @@ static void apprendre(uint32_t vmac, const uint8_t *deveui)
     }
     Noeuds[Noeuds_Nombre].vmac = vmac;
     memcpy(Noeuds[Noeuds_Nombre].deveui, deveui, BLLL_DEVEUI_TAILLE);
+    Noeuds[Noeuds_Nombre].dtag = 0;
     Noeuds_Nombre++;
     debug_printf("blll-hub: %06lX appris, DevEUI %s\n", (unsigned long)vmac,
         texte_deveui(nouveau, deveui));
+    if (Rappel_Appris != NULL) {
+        Rappel_Appris(vmac);
+    }
+}
+
+void blll_hub_appris_set(blll_hub_appris_t rappel)
+{
+    Rappel_Appris = rappel;
 }
 
 bool blll_hub_init(const char *ifname)
@@ -134,9 +200,69 @@ bool blll_hub_init(const char *ifname)
     }
     Noeuds_Nombre = 0;
     Recue_Pleine = false;
+    memset(Reconstitutions, 0, sizeof(Reconstitutions));
+    schc_emetteur_init(&Emetteur);
+    Dtag_Groupe = 0;
     debug_printf("blll-hub: VMAC %06lX, table de %u nœuds\n",
         (unsigned long)vmac, (unsigned)BLLL_HUB_NOEUDS);
     return blll_hub_acces_init();
+}
+
+/**
+ * @brief Remet un downlink à l'accès : adressé au nœud, ou au groupe si
+ * noeud vaut NULL.
+ */
+static bool envoyer_descente(const struct noeud *noeud, uint8_t fport,
+    const uint8_t *octets, uint16_t longueur)
+{
+    return (noeud == NULL)
+        ? blll_hub_acces_send_groupe(fport, octets, longueur)
+        : blll_hub_acces_send(noeud->deveui, fport, octets, longueur);
+}
+
+/**
+ * @brief Envoie une trame plus grande qu'un downlink en fragments SCHC sur
+ * le FPort 21, tous à la suite, coupés à taille_max.
+ * @param noeud le destinataire, ou NULL pour le groupe
+ * @return false si l'accès refuse un fragment : le message est abandonné,
+ * et le nœud jettera ce qu'il en a reçu
+ */
+static bool envoyer_fragments(struct noeud *noeud, const uint8_t *trame,
+    uint16_t longueur, uint16_t taille_max)
+{
+    uint8_t fragment[SCHC_ENTETE + SCHC_RCS + SCHC_PAQUET_MAX];
+    uint8_t *dtag = (noeud == NULL) ? &Dtag_Groupe : &noeud->dtag;
+    uint16_t fragment_longueur;
+    unsigned nombre = 0;
+
+    if (taille_max > sizeof(fragment)) {
+        taille_max = sizeof(fragment);
+    }
+    /* schc_emetteur_debut change le DTag : il part de celui du dernier
+       message vers ce destinataire */
+    Emetteur.dtag = *dtag;
+    if (!schc_emetteur_debut(&Emetteur, trame, longueur)) {
+        return false;
+    }
+    *dtag = Emetteur.dtag;
+    while (schc_emetteur_en_cours(&Emetteur)) {
+        fragment_longueur =
+            schc_emetteur_fragment(&Emetteur, fragment, taille_max);
+        if (fragment_longueur == 0 ||
+            !envoyer_descente(noeud, BLLL_FPORT_FRAGMENT_DESCENTE, fragment,
+                fragment_longueur)) {
+            debug_printf("blll-hub: fragment %u refusé, message abandonné\n",
+                nombre);
+            schc_emetteur_abandon(&Emetteur);
+            return false;
+        }
+        schc_emetteur_parti(&Emetteur);
+        nombre++;
+    }
+    debug_printf("blll-hub: trame de %u octets en %u fragments, %u octets "
+                 "au plus\n",
+        (unsigned)longueur, nombre, (unsigned)taille_max);
+    return true;
 }
 
 int blll_hub_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
@@ -145,7 +271,7 @@ int blll_hub_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
     uint8_t trame[BLLL_TRAME_MAX];
     uint16_t taille_max = blll_hub_acces_max_downlink();
     uint16_t longueur = 0;
-    const uint8_t *deveui = NULL;
+    struct noeud *noeud = NULL;
     uint32_t vmac;
     bool diffusion;
     bool parti;
@@ -158,8 +284,8 @@ int blll_hub_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
         diffusion = false;
         vmac = ((uint32_t)dest->mac[0] << 16) |
             ((uint32_t)dest->mac[1] << 8) | (uint32_t)dest->mac[2];
-        deveui = trouver(vmac);
-        if (deveui == NULL) {
+        noeud = trouver(vmac);
+        if (noeud == NULL) {
             /* Comme le hub de BACnet/SC (AB.5.3.2, bsc-hub-function.c:342) */
             debug_printf("blll-hub: VMAC %06lX inconnue, envoi refusé\n",
                 (unsigned long)vmac);
@@ -170,34 +296,37 @@ int blll_hub_send_pdu(BACNET_ADDRESS *dest, BACNET_NPDU_DATA *npdu_data,
             (unsigned)dest->mac_len);
         return -1;
     }
-    if (taille_max > sizeof(trame)) {
-        taille_max = sizeof(trame);
-    }
+    /* Seule BLLL_TRAME_MAX limite la trame : plus grande qu'un downlink,
+       elle part en fragments */
     if (pdu_len <= UINT16_MAX) {
         longueur = diffusion
             ? blll_trame_diffusion(
-                  trame, taille_max, ma_vmac(), pdu, (uint16_t)pdu_len)
+                  trame, sizeof(trame), ma_vmac(), pdu, (uint16_t)pdu_len)
             : blll_trame_descente_adressee(
-                  trame, taille_max, ma_vmac(), pdu, (uint16_t)pdu_len);
+                  trame, sizeof(trame), ma_vmac(), pdu, (uint16_t)pdu_len);
     }
     if (longueur == 0) {
-        debug_printf("blll-hub: trame refusée, NPDU de %u octets, downlink "
-                     "max %u octets\n",
-            pdu_len, (unsigned)taille_max);
+        debug_printf("blll-hub: trame refusée, NPDU de %u octets, trame max "
+                     "%u octets\n",
+            pdu_len, (unsigned)sizeof(trame));
         return -1;
     }
-    parti = diffusion
-        ? blll_hub_acces_send_groupe(BLLL_FPORT_NON_COMPRESSE, trame, longueur)
-        : blll_hub_acces_send(
-              deveui, BLLL_FPORT_NON_COMPRESSE, trame, longueur);
+    parti = (longueur <= taille_max)
+        ? envoyer_descente(noeud, BLLL_FPORT_NON_COMPRESSE, trame, longueur)
+        : envoyer_fragments(noeud, trame, longueur, taille_max);
     if (!parti) {
         return -1;
     }
     return (int)pdu_len;
 }
 
-void blll_hub_receive_uplink(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
-    uint8_t fport, const uint8_t *octets, uint16_t longueur)
+/**
+ * @brief Lit une trame montante entière, arrivée sur le FPort 22 ou
+ * recollée par SCHC : apprend son auteur, et garde son NPDU s'il est pour
+ * le client.
+ */
+static void trame_montante_recue(
+    const uint8_t *deveui, const uint8_t *octets, uint16_t longueur)
 {
     uint8_t fonction = 0;
     uint32_t source = 0;
@@ -205,10 +334,6 @@ void blll_hub_receive_uplink(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
     const uint8_t *npdu = NULL;
     uint16_t npdu_longueur = 0;
 
-    if (fport != BLLL_FPORT_NON_COMPRESSE) {
-        debug_printf("blll-hub: FPort %u, trame jetée\n", (unsigned)fport);
-        return;
-    }
     switch (blll_trame_lire_montante(octets, longueur, &fonction, &source,
         &destination, &npdu, &npdu_longueur)) {
         case BLLL_LECTURE_OK:
@@ -253,6 +378,48 @@ void blll_hub_receive_uplink(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
     debug_printf("blll-hub: trame %s de %06lX, NPDU de %u octets\n",
         (fonction == BLLL_FONCTION_DIFFUSION) ? "diffusée" : "adressée",
         (unsigned long)source, (unsigned)npdu_longueur);
+}
+
+void blll_hub_receive_uplink(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
+    uint8_t fport, const uint8_t *octets, uint16_t longueur)
+{
+    char texte[2U * BLLL_DEVEUI_TAILLE + 1U];
+    SCHC_RECEPTEUR *recepteur;
+    const uint8_t *trame = NULL;
+    uint16_t trame_longueur = 0;
+
+    /* Règle 22 : une trame entière ; règle 20 : un fragment d'uplink. Rien
+       ne doit arriver sur la 21 : en No-ACK, il n'y a aucun message de
+       contrôle (RFC 9011 §5.2) */
+    if (fport == BLLL_FPORT_NON_COMPRESSE) {
+        trame_montante_recue(deveui, octets, longueur);
+        return;
+    }
+    if (fport != BLLL_FPORT_FRAGMENT_MONTEE) {
+        debug_printf("blll-hub: FPort %u, trame jetée\n", (unsigned)fport);
+        return;
+    }
+    debug_printf("blll-hub: fragment de %s, %u octets\n",
+        texte_deveui(texte, deveui), (unsigned)longueur);
+    recepteur = recepteur_de(deveui);
+    if (recepteur == NULL) {
+        debug_printf("blll-hub: %u reconstitutions en cours, fragment jeté\n",
+            (unsigned)BLLL_HUB_NOEUDS);
+        return;
+    }
+    if (schc_recepteur_fragment(recepteur, octets, longueur, &trame,
+            &trame_longueur) == SCHC_RECU_COMPLET) {
+        trame_montante_recue(deveui, trame, trame_longueur);
+    }
+}
+
+void blll_hub_maintenance_timer(uint16_t seconds)
+{
+    unsigned i;
+
+    for (i = 0; i < BLLL_HUB_NOEUDS; i++) {
+        schc_recepteur_minuterie(&Reconstitutions[i].recepteur, seconds);
+    }
 }
 
 uint16_t blll_hub_receive(BACNET_ADDRESS *src, uint8_t *pdu,

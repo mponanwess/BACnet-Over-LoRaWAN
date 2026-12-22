@@ -8,7 +8,7 @@ RUN apt-get update \
 # Construit depuis la racine du dépôt (compose.yaml) : l'exemple, puis la
 # partie routeur de la librairie
 COPY examples/pi/PI_ROUTER_BACNET_OVER_LORAWAN/BACnetOverLoRaWAN /src
-COPY lib/hub.c lib/hub.h lib/blll.h lib/trame.c /src/
+COPY lib/hub.c lib/hub.h lib/blll.h lib/trame.c lib/schc.c lib/schc.h /src/
 WORKDIR /src
 RUN gcc -Os -ffunction-sections -fdata-sections -Wl,--gc-sections -I. \
         -DBACDL_NONE -DMAX_APDU=1476 -DBACNET_PROTOCOL_REVISION=22 \

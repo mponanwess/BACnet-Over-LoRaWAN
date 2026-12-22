@@ -5,10 +5,10 @@
 #define BACNET_CONFIG_LOCAL_H_
 
 	/* bacnet-stack : la liaison est la BLLL (BACDL_CUSTOM, sans datalink.c),
-	   Max_APDU de 206 octets, aucune requête confirmée émise, révision 22 */
+	   Max_APDU de 480 octets, aucune requête confirmée émise, révision 22 */
 	#define BACDL_CUSTOM
 	#define BACDL_NONE
-	#define MAX_APDU					206
+	#define MAX_APDU					480
 	#define MAX_TSM_TRANSACTIONS		0
 	#define BACNET_PROTOCOL_REVISION	22
 	/* Les logs sur la console (DEBUG_ENABLED=1) sont un symbole du projet :

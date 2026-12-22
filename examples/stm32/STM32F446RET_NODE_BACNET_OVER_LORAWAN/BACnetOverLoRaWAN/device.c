@@ -10,6 +10,11 @@
  * Trois objets : le Device, son Network Port (netport.c) et le Binary
  * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seuls quatre
  * propriétés du Binary Output s'écrivent (Device_Write_Property).
+ * L'heure (DM-TS-B, K.5.12, p. 1107), si la plate-forme a une horloge
+ * (NOEUD_HEURE, sous Linux) : Local_Time et Local_Date, lues sur l'horloge
+ * que TimeSynchronization règle (main.c, datetime-init.c de bacnet-stack) ;
+ * avant, l'horloge du système, « to the best of the device's knowledge »
+ * (12.11, p. 225). Le STM32 suivra.
  * ReadPropertyMultiple (h_rpm.c) lit les listes de propriétés de chaque
  * objet (Device_Objects_Property_List).
  *
@@ -27,6 +32,7 @@
 #include "bacnet/bacenum.h"
 #include "bacnet/bacstr.h"
 #include "bacnet/bacapp.h"
+#include "bacnet/datetime.h"
 #include "bacnet/basic/object/bo.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/object/netport.h"
@@ -78,6 +84,15 @@ static const int32_t Proprietes_Requises[] = {
     PROP_DEVICE_ADDRESS_BINDING,
     PROP_DATABASE_REVISION,
     PROP_PROPERTY_LIST,
+    -1
+};
+
+/* Optionnelles (tableau 12-13) : l'heure, pour DM-TS-B */
+static const int32_t Proprietes_Optionnelles[] = {
+#if defined(NOEUD_HEURE)
+    PROP_LOCAL_TIME,
+    PROP_LOCAL_DATE,
+#endif
     -1
 };
 
@@ -232,6 +247,10 @@ static int encode_texte(uint8_t *apdu, const char *texte)
 int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
 {
     BACNET_BIT_STRING bits;
+#if defined(NOEUD_HEURE)
+    BACNET_DATE date;
+    BACNET_TIME heure;
+#endif
     const int32_t *requises;
     const int32_t *optionnelles;
     const int32_t *proprietaires;
@@ -358,8 +377,23 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
             len = encode_application_unsigned(apdu, DATABASE_REVISION);
             break;
         case PROP_PROPERTY_LIST:
-            len = property_list_encode(rpdata, Proprietes_Requises, NULL, NULL);
+            len = property_list_encode(
+                rpdata, Proprietes_Requises, Proprietes_Optionnelles, NULL);
             break;
+#if defined(NOEUD_HEURE)
+        case PROP_LOCAL_DATE:
+        case PROP_LOCAL_TIME:
+            if (!datetime_local(&date, &heure, NULL, NULL)) {
+                rpdata->error_class = ERROR_CLASS_DEVICE;
+                rpdata->error_code = ERROR_CODE_OPERATIONAL_PROBLEM;
+                len = BACNET_STATUS_ERROR;
+            } else if (rpdata->object_property == PROP_LOCAL_DATE) {
+                len = encode_application_date(apdu, &date);
+            } else {
+                len = encode_application_time(apdu, &heure);
+            }
+            break;
+#endif
         default:
             rpdata->error_class = ERROR_CLASS_PROPERTY;
             rpdata->error_code = ERROR_CODE_UNKNOWN_PROPERTY;
@@ -379,7 +413,9 @@ static bool propriete_presente(BACNET_OBJECT_TYPE object_type,
 
     if (object_type == OBJECT_DEVICE &&
         object_instance == Object_Instance_Number) {
-        return property_list_member(Proprietes_Requises, object_property);
+        return property_lists_member(
+            Proprietes_Requises, Proprietes_Optionnelles, NULL,
+            object_property);
     }
     if (object_type == OBJECT_NETWORK_PORT &&
         Network_Port_Valid_Instance(object_instance)) {
@@ -421,7 +457,7 @@ bool Device_Valid_Object_Id(
 
 /* Pour h_rpm.c : les listes que parcourent ALL, REQUIRED et OPTIONAL
    (15.7.3.1.2, p. 743), rangées selon les codes R et O des tableaux 12-13
-   (Device : rien d'optionnel), 12-8 (Binary Output, bo.c) et 12-71
+   (Device : l'heure en optionnel), 12-8 (Binary Output, bo.c) et 12-71
    (Network Port, netport.c). h_rpm.c saute lui-même Property_List. Un
    objet inconnu a des listes vides ; h_rpm.c le vérifie avant. */
 void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
@@ -438,6 +474,7 @@ void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
     if (object_type == OBJECT_DEVICE &&
         object_instance == Object_Instance_Number) {
         requises = Proprietes_Requises;
+        optionnelles = Proprietes_Optionnelles;
     } else if (object_type == OBJECT_NETWORK_PORT &&
         Network_Port_Valid_Instance(object_instance)) {
         Network_Port_Property_List(
@@ -509,7 +546,8 @@ static bool ecrire_sortie(BACNET_WRITE_PROPERTY_DATA *wp_data)
 
 /**
  * @brief Écrit une propriété, pour handler_write_property. Le Device et
- * son Network Port sont en lecture seule.
+ * son Network Port sont en lecture seule ; l'heure se règle par
+ * TimeSynchronization (16.7).
  * @return true si l'écriture a réussi ; sinon la raison est dans wp_data
  * (15.9.1.3)
  */

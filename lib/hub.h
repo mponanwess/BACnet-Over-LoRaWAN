@@ -43,6 +43,13 @@ void blll_hub_get_broadcast_address(BACNET_ADDRESS *dest);
 void blll_hub_get_my_address(BACNET_ADDRESS *my_address);
 
 /**
+ * @brief Tâche d'une seconde, comme blll_maintenance_timer côté nœud :
+ * l'Inactivity Timer des uplinks fragmentés en cours de reconstitution.
+ * @param seconds secondes écoulées depuis l'appel précédent
+ */
+void blll_hub_maintenance_timer(uint16_t seconds);
+
+/**
  * @brief Nombre d'entrées de la table des VMAC du hub, comme
  * blll_vmac_count côté nœud : une par nœud connu.
  */
@@ -57,6 +64,20 @@ unsigned blll_hub_vmac_count(void);
  * @return false si l'entrée n'existe pas ; entry n'est alors pas touchée
  */
 bool blll_hub_vmac_entry_by_index(unsigned index, BACNET_VMAC_ENTRY *entry);
+
+/**
+ * @brief Rappel de l'application quand le hub apprend un nœud : premier
+ * uplink accepté d'une VMAC, ou nouveau DevEUI pour une VMAC. Le routeur
+ * s'en sert pour donner l'heure au nœud (16.7). Il est appelé pendant la
+ * réception : il note la VMAC, et l'application envoie ensuite.
+ * @param vmac la VMAC apprise
+ */
+typedef void (*blll_hub_appris_t)(uint32_t vmac);
+
+/**
+ * @brief Enregistre le rappel, ou NULL pour aucun (par défaut).
+ */
+void blll_hub_appris_set(blll_hub_appris_t rappel);
 
 /* Interface B, vers l'accès côté serveur : fournie par l'application (son
    serveur LoRaWAN, par exemple par MQTT), appelée par le hub. */

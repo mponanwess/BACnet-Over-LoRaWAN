@@ -43,6 +43,7 @@ static bool In_Downlink;
 static unsigned Downlink_Port;
 static char Downlink_Hex[DOWNLINK_HEX_MAX + 1];
 static bool Downlink_Link_Known;
+static bool Downlink_Multicast;
 static int Downlink_Rssi;
 static double Downlink_Snr;
 
@@ -101,9 +102,19 @@ bool at_waiting(void)
     return Waiting;
 }
 
+uint64_t at_answer_ms(void)
+{
+    return Last_Line_ms;
+}
+
 void at_set_downlink_handler(at_downlink_cb handler)
 {
     On_Downlink = handler;
+}
+
+bool at_downlink_multicast(void)
+{
+    return Downlink_Multicast;
 }
 
 /*
@@ -140,6 +151,11 @@ static bool watch_downlink(const char *line)
 {
     const char *quality;
 
+    if (strstr(line, "+MSG: MULTICAST")) {
+        /* The first line of a downlink to the group */
+        Downlink_Multicast = true;
+        return true;
+    }
     if (start_downlink(line)) {
         return true;
     }
@@ -158,6 +174,7 @@ static bool watch_downlink(const char *line)
                 Downlink_Port, Downlink_Hex, Downlink_Link_Known,
                 Downlink_Rssi, Downlink_Snr);
         }
+        Downlink_Multicast = false;
     }
     return true;
 }

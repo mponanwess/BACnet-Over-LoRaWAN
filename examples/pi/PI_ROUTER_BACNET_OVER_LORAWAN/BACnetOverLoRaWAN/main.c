@@ -27,6 +27,9 @@
  * Network_Number des ports et ReinitializeDevice (16.4), exécuté après le
  * SimpleACK : ACTIVATE_CHANGES applique les numéros écrits et les annonce,
  * WARMSTART relance le programme avec eux, COLDSTART sans eux.
+ * Heure (temps.c) : le routeur envoie TimeSynchronization (16.7) aux nœuds
+ * du réseau BLLL, à l'arrivée de chacun puis chaque jour à 03:30 par
+ * défaut, d'après les propriétés de temps de son Device (12.11).
  *
  * Usage : routeur [instance]
  */
@@ -69,6 +72,8 @@
 #include "bacnet/datalink/datalink.h"
 /* la BLLL, par la fonction de hub */
 #include "hub.h"
+/* l'heure donnée aux nœuds */
+#include "temps.h"
 
 /* current version of the BACnet stack */
 static const char *BACnet_Version = BACNET_VERSION_TEXT;
@@ -968,8 +973,14 @@ static int routed_npdu_apdu_encode(
 }
 
 /**
- * Plus grand NPDU qu'un port peut envoyer. Sur la BLLL, c'est un downlink
- * moins l'en-tête de la trame descendante : 51 - 4 = 47 octets par défaut.
+ * Plus grand NPDU qu'un port peut envoyer. Sur la BLLL, c'est son NPDU
+ * maximal, le même dans les deux sens : la plus grande trame moins l'en-tête
+ * d'un uplink adressé, 508 - 7 = 501 octets (blll.h), même si une trame
+ * descendante, d'en-tête plus court, en porterait 504. « The maximum NPDU
+ * length shall not exceed the capability of any data link technology
+ * encountered along the path from source to destination » (135-2020,
+ * clause 6). Plus grande qu'un downlink, la trame part en fragments SCHC
+ * (hub.c).
  *
  * @param net - network number of the directly connected port
  * @return the largest NPDU, in octets
@@ -977,7 +988,7 @@ static int routed_npdu_apdu_encode(
 static unsigned port_npdu_max(uint16_t net)
 {
     if (net == BLLL_Net) {
-        return blll_hub_acces_max_downlink() - BLLL_ENTETE_DESCENTE;
+        return BLLL_TRAME_MAX - BLLL_ENTETE_ADRESSEE;
     }
     return sizeof(Tx_Buffer) - BIP_HEADER_MAX;
 }
@@ -1365,6 +1376,7 @@ static void ports_activer(void)
         (unsigned)blll_net);
     BIP_Net = bip_net;
     BLLL_Net = blll_net;
+    temps_reseau_blll_set(blll_net);
     ports_annoncer();
 }
 
@@ -1526,6 +1538,9 @@ int main(int argc, char *argv[])
     printf("BACnet Stack Version %s\n", BACnet_Version);
     printf("Device %lu, nom %s\n", instance, nom);
     ports_init();
+    /* l'heure à chaque nœud que le hub apprend, puis à l'échéance */
+    temps_init(BLLL_Net);
+    blll_hub_appris_set(temps_noeud_appris);
     atexit(cleanup);
     control_c_hooks();
     /* configure the timeout values */
@@ -1563,11 +1578,15 @@ int main(int argc, char *argv[])
         }
         /* après le SimpleACK de ReinitializeDevice */
         reinitialiser();
+        /* l'heure aux nœuds appris, puis l'envoi périodique */
+        temps_tache();
         /* at least one second has passed */
         elapsed_seconds = (uint32_t)(current_seconds - last_seconds);
         if (elapsed_seconds) {
             last_seconds = current_seconds;
             bvlc_maintenance_timer(elapsed_seconds);
+            /* Inactivity Timer des uplinks fragmentés */
+            blll_hub_maintenance_timer(elapsed_seconds);
         }
         if (Exit_Requested) {
             break;

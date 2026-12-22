@@ -12,6 +12,7 @@ Une librairie pour [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) 
 | hub.h, hub.c | côté routeur : la fonction de hub, qui relie le routeur à tous les nœuds |
 | hub-datalink.c | les datalink_* de bacnet-stack vers le hub, pour un client relié au hub sans routeur |
 | trame.c | l'écriture et la lecture des trames, des deux côtés |
+| schc.h, schc.c | la fragmentation SCHC (RFC 8724, mode No-ACK) des trames trop grandes pour un message LoRaWAN, des deux côtés |
 
 La librairie ne connaît ni le modem ni le serveur LoRaWAN : l'application fournit l'accès, avec les fonctions blll_acces_* côté nœud (blll.h) et blll_hub_acces_* côté routeur (hub.h).
 
@@ -83,6 +84,10 @@ But : que le serveur accepte le join du module et transmette ses trames au route
 	* LoRaWAN version : celle donnée par AT+LW=VER, avec les Regional Parameters correspondants (pour 1.0.3 : RP001 Regional Parameters 1.0.3 revision A) ;
 	* activation OTAA, avec la classe C ;
 	* DevEUI et JoinEUI : ceux donnés par AT+ID ; AppKey : la clé déjà présente dans le module.
+4. Pour la découverte (Who-Is), créer dans l'application un appareil multicast, en ABP et en classe C. Il doit utiliser la RX2 des nœuds (LoRaWAN TS001-1.0.4 §15) : chez TTN, régler ses Custom MAC settings sur Rx2 data rate index 3 et Rx2 frequency 869,525 MHz, puis faire « Reset session and MAC state ». Noter son ID, son DevAddr et ses deux clés de session.
+5. Écrire ce groupe dans chaque module : `AT+LW=MC,ON,"<DevAddr>","<NwkSKey>","<AppSKey>",0`. Le module le garde, même hors tension ; `AT+LW=MC` le relit.
+
+Sans groupe, le routeur envoie une copie de chaque diffusion à chaque nœud qu'il a déjà entendu.
 
 Le nœud règle lui-même le module à son démarrage (OTAA, EU868, classe C) et lance le join.
 
@@ -98,7 +103,7 @@ Résultat attendu :
 - `docker logs routeur` affiche `connecté à <serveur>:8883`, puis `abonné à v3/…` ;
 - Yabe voit le Device 9001 (routeur-9001).
 
-Démarrer le routeur avant le nœud : il n'apprend un nœud que sur une trame de celui-ci.
+Avec le groupe, l'ordre de démarrage n'a pas d'importance : un Who-Is atteint tous les nœuds. Sans groupe, démarrer le routeur avant le nœud : il n'apprend un nœud que sur une trame de celui-ci.
 
 ### Étape 3 : câbler et programmer le nœud
 
@@ -126,11 +131,13 @@ But : interroger le nœud et piloter sa LED depuis le réseau BACnet/IP.
 2. Ouvrir le Device 1 : Yabe lit ses objets, dont le Binary Output 1 (LED-LD2).
 3. Écrire la Present_Value du Binary Output 1 : active allume la LED LD2, inactive l'éteint.
 
-Chaque échange prend quelques secondes (environ 2 s pour un Who-Is) : régler le délai de Yabe à 10 s (Options > Settings > DefaultTimeout = 10000).
+Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragments peut demander jusqu'à 45 s en DR0 : régler le délai de Yabe à 60 s (Options > Settings > DefaultTimeout = 60000).
 
 ### Limites actuelles
 
-- Le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
+- Sans groupe multicast, le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
+- Au démarrage, le routeur envoie ses messages réseau (I-Am-Router-To-Network, Network-Number-Is) avant d'être connecté au serveur : ceux du réseau 2 sont perdus.
+- Le nœud STM32 n'a pas encore d'horloge : il ignore l'heure que le routeur donne aux nœuds.
 
 # Licence
 MIT (fichier LICENSE), sauf les dossiers bacnet/ des exemples : des fichiers de bacnet-stack 1.8.0 sous leurs licences d'origine, dont les textes sont dans bacnet/license.

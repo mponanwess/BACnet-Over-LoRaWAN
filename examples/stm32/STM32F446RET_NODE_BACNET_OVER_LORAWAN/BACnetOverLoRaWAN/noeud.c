@@ -10,7 +10,12 @@
  * utilise : le I-Am de démarrage, Who-Is, Who-Has, ReadProperty,
  * ReadPropertyMultiple (h_rpm.c, copie corrigée), WriteProperty (la
  * sortie, sortie.c), le Reject des autres services confirmés, et
- * l'annonce régulière de la BLLL.
+ * l'annonce régulière de la BLLL. Avec NOEUD_HEURE (sous Linux),
+ * TimeSynchronization (16.7) règle l'horloge du Device (DM-TS-B, K.5.12) :
+ * un décalage sur l'horloge du système (datetime-init.c de bacnet-stack),
+ * sans la changer. Avant, au réveil, l'heure du réseau LoRaWAN la règle en
+ * UTC : la bibliothèque la fait demander par l'accès (DeviceTimeReq,
+ * TS001-1.0.4 §5.9, p. 41), sans routeur.
  *
  * Usage : noeud <instance> [nom]   (par défaut : 1, noeud-<instance>)
  * Variable d'environnement : NOEUD_ANNONCE_TTL, durée de vie de l'annonce en
@@ -22,11 +27,13 @@
  * @date 2025
  * @copyright SPDX-License-Identifier: MIT
  */
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include "bacnet/bacdef.h"
+#include "bacnet/datetime.h"
 #include "bacnet/basic/npdu/h_npdu.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/services.h"
@@ -39,6 +46,28 @@
 
 /* Un seul tampon, comme dans server-mini */
 static uint8_t Rx_Buf[MAX_MPDU];
+
+#if defined(NOEUD_HEURE)
+/* Rappel de handler_timesync (h_ts.c), après le décodage et la
+   vérification de la date et de l'heure reçues : Local_Time et Local_Date
+   suivent désormais l'heure reçue (12.11, p. 225) */
+static void heure_recue(BACNET_DATE *date, BACNET_TIME *heure, bool utc)
+{
+    datetime_timesync(date, heure, utc);
+    debug_printf("noeud: heure reçue %04u-%02u-%02u %02u:%02u:%02u.%02u%s\n",
+        (unsigned)date->year, (unsigned)date->month, (unsigned)date->day,
+        (unsigned)heure->hour, (unsigned)heure->min, (unsigned)heure->sec,
+        (unsigned)heure->hundredths, utc ? " UTC" : "");
+}
+
+/* Rappel de la bibliothèque : l'heure du réseau LoRaWAN, en UTC, chargée
+   telle quelle ; une TimeSynchronization la remplace ensuite */
+static void heure_reseau(BACNET_DATE *date, BACNET_TIME *heure)
+{
+    debug_printf("noeud: heure du réseau LoRaWAN\n");
+    heure_recue(date, heure, true);
+}
+#endif
 
 int main(int argc, char *argv[])
 {
@@ -104,6 +133,15 @@ int main(int argc, char *argv[])
         handler_read_property_multiple);
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, handler_write_property);
+#if defined(NOEUD_HEURE)
+    /* L'heure locale du routeur (DM-TS-B : TimeSynchronization seulement,
+       K.5.12, p. 1107) */
+    apdu_set_unconfirmed_handler(
+        SERVICE_UNCONFIRMED_TIME_SYNCHRONIZATION, handler_timesync);
+    handler_timesync_set_callback_set(heure_recue);
+    /* Demandée au réseau avec chaque trame, jusqu'à la réponse */
+    blll_heure_set_callback(heure_reseau);
+#endif
     apdu_set_unrecognized_service_handler_handler(handler_unrecognized_service);
     if (!datalink_init(NULL)) {
         return EXIT_FAILURE;

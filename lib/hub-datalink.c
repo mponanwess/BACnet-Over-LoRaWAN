@@ -44,8 +44,7 @@ void datalink_get_my_address(BACNET_ADDRESS *my_address)
 
 void datalink_maintenance_timer(uint16_t seconds)
 {
-    /* Rien tant que la table n'a pas de purge */
-    (void)seconds;
+    blll_hub_maintenance_timer(seconds);
 }
 
 void datalink_cleanup(void)
