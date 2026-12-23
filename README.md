@@ -143,7 +143,7 @@ Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragm
 - Sans groupe multicast, le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
 - Au démarrage, le routeur envoie ses messages réseau (I-Am-Router-To-Network, Network-Number-Is) avant d'être connecté au serveur : ceux du réseau 2 sont perdus.
 - Le routeur donne l'heure locale à un nœud quand il l'apprend, puis chaque jour à 03:30 : un nœud déjà connu qui redémarre garde jusque-là l'heure UTC du réseau LoRaWAN.
-- Le planning et le Calendar du nœud sont en mémoire vive : ils repartent vides au redémarrage du nœud.
+- Le planning et le Calendar du nœud sont en mémoire vive : au redémarrage du nœud, ce qui a été écrit est perdu et le planning de démonstration revient (du lundi au vendredi, LED allumée de 08:00 à 18:00, éteinte les jours fériés à date fixe).
 
 # Licence
 Copyright (C) 2026 mponanwess <mponanwess@icloud.com>

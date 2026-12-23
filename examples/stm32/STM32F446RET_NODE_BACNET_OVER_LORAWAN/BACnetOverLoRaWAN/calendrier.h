@@ -17,7 +17,8 @@
 
 #define CALENDRIER_INSTANCE 1U
 
-/* Crée le Calendar 1, Date_List vide ; false s'il ne peut pas être créé */
+/* Crée le Calendar 1, Date_List = les jours fériés à date fixe (planning de
+   démonstration) ; false s'il ne peut pas être créé */
 bool calendrier_init(void);
 /* Lecture et écriture d'une propriété du Calendar, pour device.c */
 int calendrier_lire(BACNET_READ_PROPERTY_DATA *rpdata);

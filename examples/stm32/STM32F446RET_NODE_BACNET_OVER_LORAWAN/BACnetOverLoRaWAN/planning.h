@@ -19,9 +19,9 @@
 #define PLANNING_INSTANCE 1U
 
 /**
- * @brief Crée le Schedule, après la sortie (sortie_init) : Weekly_Schedule
- * et Exception_Schedule vides, Schedule_Default INACTIVE,
- * Priority_For_Writing 16.
+ * @brief Crée le Schedule, après la sortie (sortie_init) et le Calendar
+ * (calendrier_init) : le planning de démonstration (planning.c),
+ * Schedule_Default INACTIVE, Priority_For_Writing 16.
  * @return false si l'objet n'a pas pu être créé
  */
 bool planning_init(void);

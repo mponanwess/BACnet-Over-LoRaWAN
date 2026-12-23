@@ -39,9 +39,13 @@
  *
  * List_Of_Object_Property_References (la Present_Value du Binary Output
  * 1), le nom et la description sont fixés à la compilation : 12.24.10
- * laisse l'écriture de la liste facultative. Le planning est en RAM et
- * repart vide au redémarrage. Pas encore traité : l'écriture à l'entrée
- * dans l'Effective_Period (12.24.6), qui vaut par défaut « toujours ».
+ * laisse l'écriture de la liste facultative. Le planning est en RAM ; au
+ * démarrage, il reçoit un planning de démonstration : du lundi au
+ * vendredi, ACTIVE de 08:00 à 18:00, et un jour particulier qui désigne le
+ * Calendar 1 (les jours fériés, calendrier.c), INACTIVE dès 00:00, à la
+ * priorité 16, la plus basse : tout jour particulier ajouté l'emporte.
+ * Pas encore traité : l'écriture à l'entrée dans l'Effective_Period
+ * (12.24.6), qui vaut par défaut « toujours ».
  * @author mponanwess <mponanwess@icloud.com>
  * @date 2026
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
@@ -98,6 +102,46 @@ static bool ecrire_membre(BACNET_WRITE_PROPERTY_DATA *wp_data)
     return ok;
 }
 
+/* Une heure et une valeur BACnetBinaryPV du planning */
+static BACNET_TIME_VALUE heure_valeur(uint8_t heure, BACNET_BINARY_PV valeur)
+{
+    BACNET_TIME_VALUE tv = { 0 };
+
+    tv.Time.hour = heure;
+    tv.Value.tag = BACNET_APPLICATION_TAG_ENUMERATED;
+    tv.Value.type.Enumerated = (uint32_t)valeur;
+    return tv;
+}
+
+/* Le planning de démonstration (voir en tête) ; le Calendar 1 existe déjà */
+static bool planning_demonstration(void)
+{
+    const BACNET_TIME_VALUE ouverture = heure_valeur(8U, BINARY_ACTIVE);
+    const BACNET_TIME_VALUE fermeture = heure_valeur(18U, BINARY_INACTIVE);
+    BACNET_DAILY_SCHEDULE_ENTRY ferie_valeur = { 0 };
+    BACNET_SPECIAL_EVENT_ENTRY ferie = { 0 };
+    unsigned jour;
+
+    /* Weekly_Schedule : index 0 à 6 de schedule.c, du lundi au dimanche */
+    for (jour = 0; jour < 5U; jour++) {
+        if (!Schedule_Weekly_Schedule_Time_Value_Set(
+                PLANNING_INSTANCE, jour, 0, &ouverture) ||
+            !Schedule_Weekly_Schedule_Time_Value_Set(
+                PLANNING_INSTANCE, jour, 1, &fermeture)) {
+            return false;
+        }
+    }
+    /* schedule.c copie la liste des valeurs */
+    ferie_valeur.Time_Value = heure_valeur(0U, BINARY_INACTIVE);
+    ferie_valeur.next = NULL;
+    ferie.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_REFERENCE;
+    ferie.period.calendarReference.type = OBJECT_CALENDAR;
+    ferie.period.calendarReference.instance = CALENDRIER_INSTANCE;
+    ferie.timeValues = &ferie_valeur;
+    ferie.priority = BACNET_MAX_PRIORITY;
+    return Schedule_Exception_Schedule_Add(PLANNING_INSTANCE, &ferie);
+}
+
 bool planning_init(void)
 {
     BACNET_CHARACTER_STRING nom_sortie;
@@ -138,7 +182,7 @@ bool planning_init(void)
     wp_data.priority = BACNET_NO_PRIORITY;
     wp_data.application_data_len = encode_application_enumerated(
         wp_data.application_data, BINARY_INACTIVE);
-    if (!Schedule_Write_Property(&wp_data)) {
+    if (!Schedule_Write_Property(&wp_data) || !planning_demonstration()) {
         return false;
     }
     Schedule_Write_Property_Internal_Callback_Set(ecrire_membre);

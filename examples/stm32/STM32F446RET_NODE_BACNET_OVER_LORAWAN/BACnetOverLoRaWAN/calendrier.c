@@ -18,7 +18,8 @@
  *   (calendar.c n'a pas de limite) ;
  * - un NULL réussit sans rien changer (15.9.2, p. 753).
  * Le nom et la description sont fixés à la compilation. La liste est en
- * RAM et repart vide au redémarrage.
+ * RAM ; au démarrage, elle reçoit celle du planning de démonstration : les
+ * jours fériés à date fixe en France, de toute année (Feries).
  * @author mponanwess <mponanwess@icloud.com>
  * @date 2026
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
@@ -42,7 +43,7 @@
 #define CALENDRIER_NOM "CALENDRIER-1"
 #endif
 #ifndef CALENDRIER_DESCRIPTION
-#define CALENDRIER_DESCRIPTION "Jours particuliers du planning"
+#define CALENDRIER_DESCRIPTION "Jours fériés à date fixe"
 #endif
 /* Le nombre d'entrées gardées dans Date_List */
 #ifndef CALENDRIER_DATES_MAX
@@ -52,9 +53,18 @@
 #define JOKER 0xFFU
 #define ANNEE_JOKER (BACNET_DATE_YEAR_EPOCH + JOKER)
 
+/* Les jours fériés à date fixe en France, {mois, jour} : jour de l'an,
+   fête du Travail, 8 mai 1945, fête nationale, Assomption, Toussaint,
+   armistice de 1918, Noël. Les fêtes mobiles (Pâques, Ascension,
+   Pentecôte) changent de date chaque année. */
+static const uint8_t Feries[][2] = { { 1U, 1U }, { 5U, 1U }, { 5U, 8U },
+    { 7U, 14U }, { 8U, 15U }, { 11U, 1U }, { 11U, 11U }, { 12U, 25U } };
+
 bool calendrier_init(void)
 {
     BACNET_CHARACTER_STRING nom_sortie;
+    BACNET_CALENDAR_ENTRY entree = { 0 };
+    unsigned i;
 
     /* Deux noms différents dans le Device (12.1.1.2) */
     if (Binary_Output_Object_Name(SORTIE_INSTANCE, &nom_sortie) &&
@@ -70,6 +80,18 @@ bool calendrier_init(void)
     }
     /* calendar.c refuse d'écrire Date_List tant que ce n'est pas permis */
     Calendar_Write_Enable(CALENDRIER_INSTANCE);
+    /* Une date par jour férié, toute année et tout jour de la semaine
+       (20.2.12, p. 846) ; calendar.c en garde une copie */
+    entree.tag = BACNET_CALENDAR_DATE;
+    entree.type.Date.year = ANNEE_JOKER;
+    entree.type.Date.wday = JOKER;
+    for (i = 0; i < sizeof(Feries) / sizeof(Feries[0]); i++) {
+        entree.type.Date.month = Feries[i][0];
+        entree.type.Date.day = Feries[i][1];
+        if (!Calendar_Date_List_Add(CALENDRIER_INSTANCE, &entree)) {
+            return false;
+        }
+    }
     return true;
 }
 
