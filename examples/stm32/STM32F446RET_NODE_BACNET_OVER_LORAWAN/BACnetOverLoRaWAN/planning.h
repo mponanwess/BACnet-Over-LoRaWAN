@@ -1,7 +1,8 @@
 /**
  * @file
  * @brief Le planning de la sortie : le Schedule 1 (12.24), qui écrit la
- * Present_Value du Binary Output 1 selon un Weekly_Schedule.
+ * Present_Value du Binary Output 1 selon un Weekly_Schedule et des jours
+ * particuliers (Exception_Schedule).
  */
 #ifndef PLANNING_H
 #define PLANNING_H
@@ -16,7 +17,8 @@
 
 /**
  * @brief Crée le Schedule, après la sortie (sortie_init) : Weekly_Schedule
- * vide, Schedule_Default INACTIVE, Priority_For_Writing 16.
+ * et Exception_Schedule vides, Schedule_Default INACTIVE,
+ * Priority_For_Writing 16.
  * @return false si l'objet n'a pas pu être créé
  */
 bool planning_init(void);

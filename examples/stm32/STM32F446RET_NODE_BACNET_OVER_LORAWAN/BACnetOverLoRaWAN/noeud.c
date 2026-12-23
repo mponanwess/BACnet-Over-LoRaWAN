@@ -17,7 +17,8 @@
  * Avant, au réveil, l'heure du réseau LoRaWAN la règle en UTC : la
  * bibliothèque la fait demander par l'accès (DeviceTimeReq, TS001-1.0.4
  * §5.9, p. 41), sans routeur. Le Schedule de la sortie (planning.c) suit
- * cette horloge.
+ * cette horloge, avec ses jours particuliers et le Calendar 1
+ * (calendrier.c).
  *
  * Usage : noeud <instance> [nom]   (par défaut : 1, noeud-<instance>)
  * Variable d'environnement : NOEUD_ANNONCE_TTL, durée de vie de l'annonce en
@@ -46,6 +47,7 @@
 #include "blll.h"
 #include "sortie.h"
 #if defined(NOEUD_HEURE)
+#include "calendrier.h"
 #include "planning.h"
 #endif
 
@@ -97,7 +99,13 @@ int main(int argc, char *argv[])
         return EXIT_FAILURE;
     }
 #if defined(NOEUD_HEURE)
-    /* Le planning de la sortie, avant le nom du Device lui aussi */
+    /* Le Calendar et le planning de la sortie, avant le nom du Device eux
+       aussi */
+    if (!calendrier_init()) {
+        debug_printf("noeud: Calendar %u impossible à créer\n",
+            CALENDRIER_INSTANCE);
+        return EXIT_FAILURE;
+    }
     if (!planning_init()) {
         debug_printf("noeud: Schedule %u impossible à créer\n",
             PLANNING_INSTANCE);

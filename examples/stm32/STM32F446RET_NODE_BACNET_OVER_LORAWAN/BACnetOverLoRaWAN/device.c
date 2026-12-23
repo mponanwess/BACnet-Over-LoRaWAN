@@ -10,8 +10,9 @@
  * Trois objets : le Device, son Network Port (netport.c) et le Binary
  * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seuls quatre
  * propriétés du Binary Output s'écrivent (Device_Write_Property). Avec
- * l'heure, un quatrième : le Schedule qui la commande (planning.c,
- * schedule.c de bacnet-stack, SCHED-WS-I-B).
+ * l'heure, deux de plus : le Schedule qui la commande (planning.c,
+ * schedule.c de bacnet-stack) et le Calendar que ses jours particuliers
+ * peuvent désigner (calendrier.c, calendar.c de bacnet-stack), SCHED-I-B.
  * L'heure (DM-TS-B, K.5.12, p. 1107), si la plate-forme a une horloge
  * (NOEUD_HEURE) : Local_Time et Local_Date, lues sur l'horloge que
  * TimeSynchronization et l'heure du réseau règlent (main.c ; sous Linux,
@@ -47,7 +48,9 @@
 
 #include "sortie.h"
 #if defined(NOEUD_HEURE)
+#include "bacnet/basic/object/calendar.h"
 #include "bacnet/basic/object/schedule.h"
+#include "calendrier.h"
 #include "planning.h"
 #endif
 
@@ -124,8 +127,8 @@ bool Device_Set_Object_Instance_Number(uint32_t object_id)
 
 /* Le nom doit pouvoir changer pour rester unique (12.1.1.4) : il est donné
    au démarrage. Au moins un caractère, tous imprimables, et pas celui d'un
-   autre objet du Device (12.1.1.2). La sortie et le planning sont créés
-   avant. */
+   autre objet du Device (12.1.1.2). La sortie, le planning et le
+   Calendar sont créés avant. */
 bool Device_Object_Name_ANSI_Init(const char *object_name)
 {
     BACNET_CHARACTER_STRING nom_port;
@@ -159,12 +162,17 @@ bool Device_Object_Name_ANSI_Init(const char *object_name)
         characterstring_ansi_same(&nom_sortie, object_name)) {
         return false;
     }
+    if (Calendar_Object_Name(CALENDRIER_INSTANCE, &nom_sortie) &&
+        characterstring_ansi_same(&nom_sortie, object_name)) {
+        return false;
+    }
 #endif
     memcpy(Object_Name, object_name, longueur + 1);
     return true;
 }
 
-/* Pour Who-Has : le Device, son Network Port, la sortie et le planning */
+/* Pour Who-Has : le Device, son Network Port, la sortie, le planning et
+   le Calendar */
 bool Device_Object_Name_Copy(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, BACNET_CHARACTER_STRING *object_name)
 {
@@ -179,6 +187,10 @@ bool Device_Object_Name_Copy(BACNET_OBJECT_TYPE object_type,
     if (object_type == OBJECT_SCHEDULE) {
         return Schedule_Valid_Instance(object_instance) &&
             Schedule_Object_Name(object_instance, object_name);
+    }
+    if (object_type == OBJECT_CALENDAR) {
+        return Calendar_Valid_Instance(object_instance) &&
+            Calendar_Object_Name(object_instance, object_name);
     }
 #endif
     if (object_type != OBJECT_DEVICE ||
@@ -209,7 +221,12 @@ bool Device_Valid_Object_Name(const BACNET_CHARACTER_STRING *object_name,
                 type = OBJECT_SCHEDULE;
                 if (!Schedule_Object_Name(instance, &nom) ||
                     !characterstring_same(object_name, &nom)) {
-                    return false;
+                    instance = CALENDRIER_INSTANCE;
+                    type = OBJECT_CALENDAR;
+                    if (!Calendar_Object_Name(instance, &nom) ||
+                        !characterstring_same(object_name, &nom)) {
+                        return false;
+                    }
                 }
 #else
                 return false;
@@ -239,9 +256,9 @@ uint16_t Device_Vendor_Identifier(void)
 }
 
 /* Object_List : le Device, son Network Port, la sortie, et avec l'heure,
-   le planning */
+   le planning et le Calendar */
 #if defined(NOEUD_HEURE)
-#define NOMBRE_OBJETS 4U
+#define NOMBRE_OBJETS 5U
 #else
 #define NOMBRE_OBJETS 3U
 #endif
@@ -266,6 +283,10 @@ static int object_list_element(
     if (index == 3) {
         return encode_application_object_id(
             apdu, OBJECT_SCHEDULE, PLANNING_INSTANCE);
+    }
+    if (index == 4) {
+        return encode_application_object_id(
+            apdu, OBJECT_CALENDAR, CALENDRIER_INSTANCE);
     }
 #endif
     return BACNET_STATUS_ERROR;
@@ -325,6 +346,10 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
     if (rpdata->object_type == OBJECT_SCHEDULE &&
         Schedule_Valid_Instance(rpdata->object_instance)) {
         return planning_lire(rpdata);
+    }
+    if (rpdata->object_type == OBJECT_CALENDAR &&
+        Calendar_Valid_Instance(rpdata->object_instance)) {
+        return calendrier_lire(rpdata);
     }
 #endif
     if (rpdata->object_type != OBJECT_DEVICE ||
@@ -389,6 +414,7 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
             bitstring_set_bit(&bits, OBJECT_BINARY_OUTPUT, true);
 #if defined(NOEUD_HEURE)
             bitstring_set_bit(&bits, OBJECT_SCHEDULE, true);
+            bitstring_set_bit(&bits, OBJECT_CALENDAR, true);
 #endif
             len = encode_application_bitstring(apdu, &bits);
             break;
@@ -485,6 +511,13 @@ static bool propriete_presente(BACNET_OBJECT_TYPE object_type,
         if (object_property == PROP_PROPERTY_LIST) {
             return true;
         }
+    } else if (object_type == OBJECT_CALENDAR &&
+        Calendar_Valid_Instance(object_instance)) {
+        Calendar_Property_Lists(&requises, &optionnelles, &proprietaires);
+        /* Property_List est encodée par calendrier_lire */
+        if (object_property == PROP_PROPERTY_LIST) {
+            return true;
+        }
 #endif
     } else {
         return false;
@@ -512,6 +545,8 @@ bool Device_Valid_Object_Id(
 #if defined(NOEUD_HEURE)
         (object_type == OBJECT_SCHEDULE &&
             Schedule_Valid_Instance(object_instance)) ||
+        (object_type == OBJECT_CALENDAR &&
+            Calendar_Valid_Instance(object_instance)) ||
 #endif
         (object_type == OBJECT_BINARY_OUTPUT &&
             Binary_Output_Valid_Instance(object_instance));
@@ -520,8 +555,9 @@ bool Device_Valid_Object_Id(
 /* Pour h_rpm.c : les listes que parcourent ALL, REQUIRED et OPTIONAL
    (15.7.3.1.2, p. 743), rangées selon les codes R et O des tableaux 12-13
    (Device : l'heure en optionnel), 12-8 (Binary Output, bo.c), 12-28
-   (Schedule, schedule.c) et 12-71 (Network Port, netport.c). h_rpm.c saute lui-même Property_List. Un
-   objet inconnu a des listes vides ; h_rpm.c le vérifie avant. */
+   (Schedule, schedule.c), 12-11 (Calendar, calendar.c) et 12-71 (Network
+   Port, netport.c). h_rpm.c saute lui-même Property_List. Un objet inconnu
+   a des listes vides ; h_rpm.c le vérifie avant. */
 void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, struct special_property_list_t *pPropertyList)
 {
@@ -548,6 +584,9 @@ void Device_Objects_Property_List(BACNET_OBJECT_TYPE object_type,
     } else if (object_type == OBJECT_SCHEDULE &&
         Schedule_Valid_Instance(object_instance)) {
         Schedule_Property_Lists(&requises, &optionnelles, &proprietaires);
+    } else if (object_type == OBJECT_CALENDAR &&
+        Calendar_Valid_Instance(object_instance)) {
+        Calendar_Property_Lists(&requises, &optionnelles, &proprietaires);
 #endif
     }
     pPropertyList->Required.pList = requises;
@@ -640,6 +679,9 @@ bool Device_Write_Property(BACNET_WRITE_PROPERTY_DATA *wp_data)
 #if defined(NOEUD_HEURE)
     if (wp_data->object_type == OBJECT_SCHEDULE) {
         return planning_ecrire(wp_data);
+    }
+    if (wp_data->object_type == OBJECT_CALENDAR) {
+        return calendrier_ecrire(wp_data);
     }
 #endif
     wp_data->error_class = ERROR_CLASS_PROPERTY;

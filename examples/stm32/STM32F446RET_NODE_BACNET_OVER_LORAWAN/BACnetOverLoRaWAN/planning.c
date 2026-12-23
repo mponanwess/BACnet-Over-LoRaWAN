@@ -3,29 +3,39 @@
  * @brief Le planning de la sortie : le Schedule 1 (12.24, p. 308-313), qui
  * écrit la Present_Value du Binary Output 1 (sortie.c).
  *
- * Profil SCHED-WS-I-B (K.3.8, p. 1102) : un Weekly_Schedule sans
- * Exception_Schedule, au moins 6 entrées par jour, des valeurs
- * BACnetBinaryPV, Priority_For_Writing modifiable, et l'heure du Device
- * (DM-TS-B, NOEUD_HEURE). La Present_Value est recalculée chaque seconde
- * sur l'heure du Device (12.24.4 : à 00:00, au redémarrage, après une
- * écriture et quand l'heure change) et écrite dans la sortie quand elle
- * change.
+ * Profil SCHED-I-B (K.3.2, p. 1099) : un Weekly_Schedule modifiable d'au
+ * moins 6 entrées par jour, un Exception_Schedule (8 jours particuliers,
+ * BACNET_EXCEPTION_SCHEDULE_SIZE de schedule.h), le Calendar 1
+ * (calendrier.c), des valeurs BACnetBinaryPV, Priority_For_Writing
+ * modifiable, et l'heure du Device (DM-TS-B, NOEUD_HEURE). La
+ * Present_Value est recalculée chaque seconde sur l'heure du Device
+ * (12.24.4 : à 00:00, au redémarrage, après une écriture et quand l'heure
+ * change) et écrite dans la sortie quand elle change. Un jour particulier
+ * en vigueur l'emporte sur la semaine : celui de plus haute EventPriority,
+ * à égalité celui de plus petit index (12.24.8, p. 310-311).
  *
- * L'objet est celui de bacnet-stack (schedule.c), compilé sans
- * Exception_Schedule (BACNET_EXCEPTION_SCHEDULE_SIZE=0). Trois écarts de
- * schedule.c à la 135-2020 sont corrigés ici, avant de lui passer
- * l'écriture :
+ * L'objet est celui de bacnet-stack (schedule.c). Une période de jour
+ * particulier est une BACnetCalendarEntry, comparée par calendar_entry.c
+ * (copie corrigée), ou une référence à un Calendar, dont schedule.c lit la
+ * Present_Value par Device_Read_Property. Écarts de schedule.c à la
+ * 135-2020 corrigés ici, avant de lui passer l'écriture :
  * - Priority_For_Writing ne s'écrit pas (WRITE_ACCESS_DENIED) et n'a pas
  *   de fonction de réglage : elle est gardée ici, lue ici et appliquée à
  *   chaque écriture de la sortie (ecrire_membre) ;
- * - une heure en double dans un jour du Weekly_Schedule est acceptée ;
- *   12.24.7 (p. 310) demande DUPLICATE_ENTRY ;
+ * - une heure en double dans un jour du Weekly_Schedule ou dans un jour
+ *   particulier est acceptée ; 12.24.7 (p. 310) et 12.24.8 (p. 311)
+ *   demandent DUPLICATE_ENTRY ;
  * - Reliability vaut toujours NO_FAULT_DETECTED, même quand les valeurs
  *   n'ont pas toutes le même type (12.24.13, p. 312) : ici, seules des
  *   valeurs BACnetBinaryPV ou NULL sont acceptées (DATATYPE_NOT_SUPPORTED,
- *   12.24.7 et 12.24.9), toutes écrivables dans la sortie.
+ *   12.24.7 à 12.24.9), toutes écrivables dans la sortie ;
+ * - un jour particulier ajouté en agrandissant le tableau (index 0) a une
+ *   EventPriority 0 et une date à zéro, hors de leurs plages ; 12.24.8 ne
+ *   demande qu'une liste vide : il reçoit ici toute date (X'FF') et la
+ *   priorité 16, sans effet tant que sa liste est vide.
  * Les vérifications sont faites sur toute la valeur reçue, avant toute
- * modification : schedule.c écrit les jours un à un.
+ * modification : schedule.c écrit les éléments un à un. Les formes de
+ * dates sont celles de calendrier_entree_valide (VALUE_OUT_OF_RANGE).
  *
  * List_Of_Object_Property_References (la Present_Value du Binary Output
  * 1), le nom et la description sont fixés à la compilation : 12.24.10
@@ -42,11 +52,14 @@
 #include "bacnet/dailyschedule.h"
 #include "bacnet/datetime.h"
 #include "bacnet/proplist.h"
+#include "bacnet/special_event.h"
 #include "bacnet/basic/object/bo.h"
+#include "bacnet/basic/object/calendar.h"
 #include "bacnet/basic/object/device.h"
 #include "bacnet/basic/object/schedule.h"
 #include "bacnet/basic/sys/debug.h"
 
+#include "calendrier.h"
 #include "planning.h"
 #include "sortie.h"
 
@@ -88,9 +101,12 @@ bool planning_init(void)
     BACNET_DEVICE_OBJECT_PROPERTY_REFERENCE cible = { 0 };
     BACNET_WRITE_PROPERTY_DATA wp_data = { 0 };
 
-    /* Deux noms différents dans le Device (12.1.1.2) */
-    if (Binary_Output_Object_Name(SORTIE_INSTANCE, &nom_sortie) &&
-        characterstring_ansi_same(&nom_sortie, PLANNING_NOM)) {
+    /* Deux noms différents dans le Device (12.1.1.2) : la sortie et le
+       Calendar sont créés avant */
+    if ((Binary_Output_Object_Name(SORTIE_INSTANCE, &nom_sortie) &&
+            characterstring_ansi_same(&nom_sortie, PLANNING_NOM)) ||
+        (Calendar_Object_Name(CALENDRIER_INSTANCE, &nom_sortie) &&
+            characterstring_ansi_same(&nom_sortie, PLANNING_NOM))) {
         return false;
     }
     Schedule_Init();
@@ -123,6 +139,9 @@ bool planning_init(void)
         return false;
     }
     Schedule_Write_Property_Internal_Callback_Set(ecrire_membre);
+    /* Pour un jour particulier qui désigne un Calendar : schedule.c lit sa
+       Present_Value */
+    Schedule_Read_Property_Internal_Callback_Set(Device_Read_Property);
     return true;
 }
 
@@ -230,6 +249,74 @@ static BACNET_ERROR_CODE verifier_semaine(
     return ERROR_CODE_SUCCESS;
 }
 
+/* L'Exception_Schedule reçu, tout le tableau ou un élément : la première
+   erreur de valeur, d'heure, de forme de date ou de référence ; un codage
+   invalide, une EventPriority hors de 1..16 et un tableau trop grand sont
+   laissés à schedule.c (special_event.c, VALUE_OUT_OF_RANGE pour les deux
+   derniers) */
+static BACNET_ERROR_CODE verifier_exceptions(
+    const uint8_t *apdu, int taille, BACNET_ARRAY_INDEX index)
+{
+    BACNET_SPECIAL_EVENT_ENTRY evenement = { 0 };
+    BACNET_OBJECT_TYPE type = OBJECT_NONE;
+    uint32_t instance = 0;
+    struct jour jour;
+    unsigned numero;
+    int position = 0;
+    int len;
+
+    if (index == 0) {
+        return ERROR_CODE_SUCCESS;
+    }
+    for (numero = 0;
+         numero < BACNET_EXCEPTION_SCHEDULE_SIZE && position < taille;
+         numero++) {
+        jour.nombre = 0;
+        jour.erreur = ERROR_CODE_SUCCESS;
+        /* Une référence ne désigne qu'un Calendar (12.24.8) : pour un autre
+           objet, special_event.c rendrait INVALID_DATA_ENCODING, que h_wp.c
+           change en Reject */
+        if (bacnet_object_id_context_decode(&apdu[position],
+                (uint32_t)(taille - position), 1, &type, &instance) > 0 &&
+            type != OBJECT_CALENDAR) {
+            return ERROR_CODE_VALUE_OUT_OF_RANGE;
+        }
+        len = bacnet_special_event_entry_decode(&apdu[position],
+            taille - position, &evenement, verifier_entree, &jour);
+        if (len <= 0) {
+            return jour.erreur;
+        }
+        if (evenement.periodTag == BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY &&
+            !calendrier_entree_valide(&evenement.period.calendarEntry)) {
+            return ERROR_CODE_VALUE_OUT_OF_RANGE;
+        }
+        position += len;
+        if (index != BACNET_ARRAY_ALL) {
+            break;
+        }
+    }
+    return ERROR_CODE_SUCCESS;
+}
+
+/* Les jours particuliers ajoutés en agrandissant le tableau, à partir de
+   l'index premier (0 pour le premier) : toute date, priorité 16, liste
+   vide, à la place des zéros de schedule.c */
+static void completer_exceptions(uint32_t instance, unsigned premier)
+{
+    BACNET_SPECIAL_EVENT_ENTRY vide = { 0 };
+    unsigned nombre = Schedule_Exception_Schedule_Count(instance);
+    unsigned i;
+
+    vide.periodTag = BACNET_SPECIAL_EVENT_PERIOD_CALENDAR_ENTRY;
+    vide.period.calendarEntry.tag = BACNET_CALENDAR_DATE;
+    datetime_date_wildcard_set(&vide.period.calendarEntry.type.Date);
+    vide.timeValues = NULL;
+    vide.priority = BACNET_MAX_PRIORITY;
+    for (i = premier; i < nombre; i++) {
+        (void)Schedule_Exception_Schedule_Set(instance, i, &vide);
+    }
+}
+
 /* NULL écrit dans une propriété non commandable qui ne l'accepte pas :
    l'écriture réussit sans rien changer (15.9.2, p. 753) */
 static bool null_seul(const BACNET_WRITE_PROPERTY_DATA *wp_data)
@@ -249,8 +336,29 @@ bool planning_ecrire(BACNET_WRITE_PROPERTY_DATA *wp_data)
 
     switch (wp_data->object_property) {
         case PROP_WEEKLY_SCHEDULE:
+            if (null_seul(wp_data)) {
+                return true;
+            }
             erreur = verifier_semaine(wp_data->application_data,
                 wp_data->application_data_len, wp_data->array_index);
+            break;
+        case PROP_EXCEPTION_SCHEDULE:
+            if (null_seul(wp_data)) {
+                return true;
+            }
+            erreur = verifier_exceptions(wp_data->application_data,
+                wp_data->application_data_len, wp_data->array_index);
+            if (erreur == ERROR_CODE_SUCCESS && wp_data->array_index == 0) {
+                /* La taille du tableau : les éléments ajoutés sont
+                   complétés */
+                len = (int)Schedule_Exception_Schedule_Count(
+                    wp_data->object_instance);
+                if (!Schedule_Write_Property(wp_data)) {
+                    return false;
+                }
+                completer_exceptions(wp_data->object_instance, (unsigned)len);
+                return true;
+            }
             break;
         case PROP_PRESENT_VALUE:
             /* Écrivable seulement si Out_Of_Service vaut TRUE (12.24.4) :
@@ -295,7 +403,11 @@ bool planning_ecrire(BACNET_WRITE_PROPERTY_DATA *wp_data)
             return false;
     }
     if (erreur != ERROR_CODE_SUCCESS) {
-        wp_data->error_class = ERROR_CLASS_PROPERTY;
+        /* NO_SPACE_TO_WRITE_PROPERTY est de la classe RESOURCES (15.9.1.3,
+           p. 753) */
+        wp_data->error_class = erreur == ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY
+            ? ERROR_CLASS_RESOURCES
+            : ERROR_CLASS_PROPERTY;
         wp_data->error_code = erreur;
         return false;
     }

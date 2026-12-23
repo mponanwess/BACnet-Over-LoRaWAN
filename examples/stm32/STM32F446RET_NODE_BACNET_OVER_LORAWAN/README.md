@@ -5,7 +5,9 @@ Il utilise la partie nœud de la librairie (lib/blll.c, lib/blll.h, lib/schc.c, 
 
 Le Device a l'heure (Local_Time, Local_Date) : au réveil, l'accès la demande au réseau LoRaWAN avec la première trame (DeviceTimeReq), en UTC ; une TimeSynchronization du routeur la remplace ensuite par l'heure locale. [BACnetOverLoRaWAN/horloge.c](BACnetOverLoRaWAN/horloge.c) la tient sur le Systick ; avant la première heure reçue, elle part du 1er janvier 1990 à 00:00:00 (ASHRAE 135-2020, 12.11). Le Systick suit l'oscillateur interne (HSI), sans quartz : l'horloge a avancé d'environ 2 700 ppm, près de 4 min par jour (mesure de 5 min) ; le routeur la recale chaque jour à 03:30.
 
-Le Device a aussi un Schedule 1 (PLANNING-1) qui commande la LED : [BACnetOverLoRaWAN/planning.c](BACnetOverLoRaWAN/planning.c), un planning hebdomadaire (Weekly_Schedule) sans jours d'exception, profil SCHED-WS-I-B (ASHRAE 135-2020, K.3.8). Une fois écrit, il allume et éteint la LED aux heures données, sans échange radio. Il est en RAM et repart vide au redémarrage.
+Le Device a aussi un Schedule 1 (PLANNING-1) qui commande la LED : [BACnetOverLoRaWAN/planning.c](BACnetOverLoRaWAN/planning.c), avec un planning hebdomadaire (Weekly_Schedule) et jusqu'à 8 jours particuliers (Exception_Schedule), profil SCHED-I-B (ASHRAE 135-2020, K.3.2). Un jour particulier vaut pour une date, une plage de dates, un motif (par exemple le dernier vendredi de chaque mois) ou les dates du Calendar 1 (CALENDRIER-1, [BACnetOverLoRaWAN/calendrier.c](BACnetOverLoRaWAN/calendrier.c), 16 dates au plus) ; le jour particulier en vigueur de plus haute priorité l'emporte sur la semaine (12.24.4). Une fois écrit, le planning allume et éteint la LED aux heures données, sans échange radio. Le planning et le Calendar sont en RAM et repartent vides au redémarrage.
+
+[BACnetOverLoRaWAN/calendar_entry.c](BACnetOverLoRaWAN/calendar_entry.c) est une copie corrigée de celui de bacnet-stack 1.8.0, qui ne reconnaît pas toutes les dates de la norme : mois pairs ou impairs, dernier jour du mois, jours pairs ou impairs (20.2.12), semaines 7 à 9 d'un BACnetWeekNDay (21), plages de dates à une borne non précisée (12.1).
 
 # 2. Matériel
 	* PA5 : LED LD2 (Binary Output 1)
@@ -26,4 +28,4 @@ Le LoRa-E5 utilise les clés LoRaWAN et le groupe multicast qu'il a en mémoire 
 
 Si un dossier est "exclude from build" : clic droit > Properties > C/C++ Build > décocher "Exclude resource from build".
 
-Compiler puis flasher (Run). Les réglages (instance, nom, LED, heure, planning) sont dans Inc/bacnet-config.h.
+Compiler puis flasher (Run). Les réglages (instance, nom, LED, heure) sont dans Inc/bacnet-config.h.

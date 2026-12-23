@@ -23,10 +23,6 @@
 	   demandée au réseau LoRaWAN au réveil, tenue par horloge.c */
 	#define NOEUD_HEURE
 
-	/* Le planning de la sortie : un Schedule sans Exception_Schedule
-	   (SCHED-WS-I-B), avec l'heure */
-	#define BACNET_EXCEPTION_SCHEDULE_SIZE	0
-
 	/* Le Binary Output 1 : la LED verte LD2 (PA5) */
 	#define SORTIE_NOM					"LED-LD2"
 	#define SORTIE_DESCRIPTION			"LED verte utilisateur LD2 (PA5)"
