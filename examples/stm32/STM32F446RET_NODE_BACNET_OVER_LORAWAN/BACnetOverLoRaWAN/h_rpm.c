@@ -5,6 +5,7 @@
  * @author John Stachler <John.Stachler@lennoxind.com>
  * @author Peter McShane <petermcs@users.sourceforge.net>
  * @author Roy Schneider <postmaster@overthehill.de>
+ * @author mponanwess <mponanwess@icloud.com>
  * @date 2007
  * @copyright SPDX-License-Identifier: MIT
  *

@@ -14,6 +14,9 @@
  * 6.3), que le hub de BACnet/SC et le BBMD relaient (AB.5.3.3, U.4.4) :
  * les nœuds ne font que répondre (L.4.3 à L.4.5), et chaque downlink coûte
  * cher.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef HUB_H
 #define HUB_H

@@ -4,6 +4,9 @@
  * (BACnet/LoRaWAN Link Layer, nommée comme la BZLL de ZigBee, O.6).
  *
  * Bibliothèque portable : C99, sans allocation dynamique.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef BLLL_H
 #define BLLL_H

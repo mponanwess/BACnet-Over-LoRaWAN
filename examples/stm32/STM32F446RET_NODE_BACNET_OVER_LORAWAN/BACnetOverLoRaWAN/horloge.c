@@ -14,6 +14,9 @@
  *   telle quelle : la carte n'a pas de fuseau, UTC_Offset vaut 0.
  * - Le temps écoulé est compté sur 32 bits (mstimer_now) : une heure reçue
  *   tient 49 jours ; le routeur la redonne chaque jour.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

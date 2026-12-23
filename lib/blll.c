@@ -3,6 +3,9 @@
  * @brief BLLL : envoi et réception des trames, entières ou en fragments
  * SCHC, attente du join, attente pseudo-aléatoire après une trame de
  * groupe, annonce régulière, et les datalink_* de bacnet-stack.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

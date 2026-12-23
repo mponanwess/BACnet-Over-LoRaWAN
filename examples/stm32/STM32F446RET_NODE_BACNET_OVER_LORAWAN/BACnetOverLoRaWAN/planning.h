@@ -3,6 +3,9 @@
  * @brief Le planning de la sortie : le Schedule 1 (12.24), qui écrit la
  * Present_Value du Binary Output 1 selon un Weekly_Schedule et des jours
  * particuliers (Exception_Schedule).
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef PLANNING_H
 #define PLANNING_H

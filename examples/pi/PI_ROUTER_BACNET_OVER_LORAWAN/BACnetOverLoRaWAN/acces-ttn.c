@@ -62,6 +62,9 @@
  *   TTN_MQTT_TLS    0 : sans TLS, seulement contre un broker local d'essai
  *   TTN_GROUPE      l'ID de l'appareil multicast ; vide : une copie par nœud
  *   TTN_PASSERELLE  l'ID de la passerelle des diffusions, avec TTN_GROUPE
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

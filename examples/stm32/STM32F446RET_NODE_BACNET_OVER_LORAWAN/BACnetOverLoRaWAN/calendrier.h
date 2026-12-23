@@ -2,6 +2,9 @@
  * @file
  * @brief Le Calendar 1 du nœud (12.9), que l'Exception_Schedule du planning
  * peut désigner (planning.c).
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef CALENDRIER_H
 #define CALENDRIER_H

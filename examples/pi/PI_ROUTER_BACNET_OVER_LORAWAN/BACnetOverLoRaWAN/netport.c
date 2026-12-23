@@ -13,6 +13,7 @@
  *
  * Fichier d'origine : ports/stm32f4xx/netport.c de bacnet-stack 1.8.0
  * @author Steve Karg
+ * @author mponanwess <mponanwess@icloud.com>
  * @date 2016
  * @copyright SPDX-License-Identifier: MIT
  */

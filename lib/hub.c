@@ -4,6 +4,9 @@
  * uplinks pour le client, envoi de ses messages en downlink, entiers ou en
  * fragments SCHC. Les datalink_* de bacnet-stack côté client sont dans
  * hub-datalink.c.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

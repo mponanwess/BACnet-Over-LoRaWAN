@@ -42,6 +42,9 @@
  * laisse l'écriture de la liste facultative. Le planning est en RAM et
  * repart vide au redémarrage. Pas encore traité : l'écriture à l'entrée
  * dans l'Effective_Period (12.24.6), qui vaut par défaut « toujours ».
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

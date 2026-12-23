@@ -27,6 +27,7 @@
  *
  * Fichier d'origine :
  * @author Ben Bartling ben.bartling@gmail.com
+ * @author mponanwess <mponanwess@icloud.com>
  * @date 2025
  * @copyright SPDX-License-Identifier: MIT
  */

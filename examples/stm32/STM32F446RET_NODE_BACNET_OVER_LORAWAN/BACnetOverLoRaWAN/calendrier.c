@@ -19,6 +19,9 @@
  * - un NULL réussit sans rien changer (15.9.2, p. 753).
  * Le nom et la description sont fixés à la compilation. La liste est en
  * RAM et repart vide au redémarrage.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

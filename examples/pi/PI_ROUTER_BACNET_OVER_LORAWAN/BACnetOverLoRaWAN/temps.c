@@ -35,7 +35,9 @@
  *
  * L'heure n'est pas corrigée du retard du downlink (moins d'une seconde
  * en classe C, mesuré sur TTN).
- * @copyright SPDX-License-Identifier: MIT
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

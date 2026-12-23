@@ -30,6 +30,9 @@
  *
  * Portable comme le reste de la bibliothèque : C99, sans allocation
  * dynamique.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef SCHC_H
 #define SCHC_H

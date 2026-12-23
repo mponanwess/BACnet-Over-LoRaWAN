@@ -27,6 +27,9 @@
  *   SERIAL_PORT     port du module (ACCES_AT_PORT, /dev/lora-e5 par défaut)
  *   APPEUI, APPKEY  clés LoRaWAN ; absentes : celles du module sont gardées
  *   LORAWAN_CLASS   A, ou C par défaut
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <ctype.h>
 #include <limits.h>

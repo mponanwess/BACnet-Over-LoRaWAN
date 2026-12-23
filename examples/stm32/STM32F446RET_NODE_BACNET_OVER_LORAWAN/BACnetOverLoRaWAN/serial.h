@@ -1,6 +1,9 @@
 /*
  * serial.h - Serial port of the LoRa-E5: 9600 bauds, 8N1, read line by line
  * without ever blocking.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef LORA_MODEM_SERIAL_H
 #define LORA_MODEM_SERIAL_H

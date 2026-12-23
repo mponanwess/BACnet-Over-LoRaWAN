@@ -16,6 +16,7 @@
  *
  * @author Ondřej Hruška <ondra@ondrovo.com>
  * @author Steve Karg <skarg@users.sourceforge.net>
+ * @author mponanwess <mponanwess@icloud.com>
  * @date May 2022
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */

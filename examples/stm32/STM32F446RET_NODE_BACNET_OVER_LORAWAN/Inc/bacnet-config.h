@@ -1,3 +1,9 @@
+/**
+ * @file
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
+ */
 /* Réglages de bacnet-stack et du nœud pour cette carte. bacnet/config.h
    inclut ce fichier quand le symbole BACNET_CONFIG_H est défini dans le
    projet (config.h:16-18). */

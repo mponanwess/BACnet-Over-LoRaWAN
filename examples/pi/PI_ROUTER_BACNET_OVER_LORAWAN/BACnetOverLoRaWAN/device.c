@@ -17,6 +17,7 @@
  *
  * Fichier d'origine : ports/atmega328/device.c de bacnet-stack 1.8.0
  * @author Steve Karg <skarg@users.sourceforge.net>
+ * @author mponanwess <mponanwess@icloud.com>
  * @date 2007
  * @copyright SPDX-License-Identifier: MIT
  */

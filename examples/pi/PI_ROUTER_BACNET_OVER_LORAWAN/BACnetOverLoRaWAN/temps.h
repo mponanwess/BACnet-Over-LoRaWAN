@@ -3,7 +3,9 @@
  * @brief L'heure donnée par le routeur aux nœuds du réseau BLLL
  * (TimeSynchronization, 16.7) et les propriétés de temps de son Device
  * (12.11). Voir temps.c.
- * @copyright SPDX-License-Identifier: MIT
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef ROUTEUR_TEMPS_H
 #define ROUTEUR_TEMPS_H

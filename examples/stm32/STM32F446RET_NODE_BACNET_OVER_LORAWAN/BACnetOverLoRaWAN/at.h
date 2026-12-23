@@ -8,6 +8,9 @@
  * when its answer pauses, since some answers take several lines (AT+DR,
  * AT+ID). A long command (JOIN, MSG, MSGHEX) lasts seconds and ends at its
  * "Done" line, or after a refusal.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef LORA_MODEM_AT_H
 #define LORA_MODEM_AT_H

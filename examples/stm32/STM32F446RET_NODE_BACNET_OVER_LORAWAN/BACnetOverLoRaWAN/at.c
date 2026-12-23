@@ -1,6 +1,9 @@
 /*
  * at.c - AT commands of the LoRa-E5 firmware, one at a time, without
  * blocking.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include "at.h"
 

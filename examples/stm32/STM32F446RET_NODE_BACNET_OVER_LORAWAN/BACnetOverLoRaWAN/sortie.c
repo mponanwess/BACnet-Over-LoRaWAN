@@ -15,6 +15,9 @@
  * (SORTIE_NOM, SORTIE_DESCRIPTION, SORTIE_TEXTE_ACTIF, SORTIE_TEXTE_INACTIF) :
  * le nœud n'accepte pas leur écriture, et Database_Revision reste
  * constante (device.c).
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

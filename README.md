@@ -4,6 +4,8 @@ Une librairie pour [bacnet-stack](https://github.com/bacnet-stack/bacnet-stack) 
 
 	client BACnet/IP --BACnet/IP-- routeur BACnet --- serveur LoRaWAN --LoRaWAN-- nœud BACnet
 
+Auteur : mponanwess, étudiant (mponanwess@icloud.com). Une question, une idée, une proposition de collaboration, de stage ou d'emploi : écris-moi.
+
 # La librairie (lib/)
 
 | Fichier | Rôle |
@@ -144,4 +146,10 @@ Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragm
 - Le planning et le Calendar du nœud sont en mémoire vive : ils repartent vides au redémarrage du nœud.
 
 # Licence
-MIT (fichier LICENSE), sauf les dossiers bacnet/ des exemples : des fichiers de bacnet-stack 1.8.0 sous leurs licences d'origine, dont les textes sont dans bacnet/license. De même, BACnetOverLoRaWAN/calendar_entry.c de l'exemple STM32, copie corrigée d'un fichier de bacnet-stack, garde sa licence d'origine (GPL-2.0-or-later avec l'exception GCC).
+Copyright (C) 2026 mponanwess <mponanwess@icloud.com>
+
+Comme le cœur de bacnet-stack : GPL-2.0-or-later avec l'exception GCC 2.0 (fichiers LICENSE et LICENSE-GCC-exception-2.0), indiquée dans l'en-tête de chaque fichier (SPDX).
+- Qui modifie ces fichiers et les distribue doit le faire sous la même licence, avec le code source et en gardant les mentions de copyright.
+- Un programme qui les lie peut être distribué sans restriction venant d'eux : le reste du programme peut rester fermé.
+
+Les fichiers repris de bacnet-stack 1.8.0 gardent leur licence d'origine, donnée dans leur en-tête : les dossiers bacnet/ des exemples (textes dans bacnet/license), bip-init.c, datetime-init.c et bacport.h de l'exemple Pi, copiés tels quels, et les copies modifiées des exemples (device.c, netport.c, h_rpm.c, h_rp.c, main.c et noeud.c en MIT ; calendar_entry.c en GPL-2.0-or-later avec l'exception GCC).

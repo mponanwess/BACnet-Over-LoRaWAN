@@ -2,6 +2,9 @@
  * @file
  * @brief La sortie du nœud : le Binary Output 1 (12.7) et la sortie
  * physique qu'il commande.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #ifndef SORTIE_H
 #define SORTIE_H

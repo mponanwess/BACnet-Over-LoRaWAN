@@ -1,6 +1,7 @@
 /**************************************************************************
  *
  * Copyright (C) 2005 Steve Karg <skarg@users.sourceforge.net>
+ * Copyright (C) 2026 mponanwess <mponanwess@icloud.com>
  *
  * SPDX-License-Identifier: MIT
  *

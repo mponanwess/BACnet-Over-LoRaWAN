@@ -3,6 +3,9 @@
  * @brief Les datalink_* de bacnet-stack côté client (bacwi, bacrp), vers la
  * fonction de hub. À part de hub.c pour qu'un programme qui a ses propres
  * datalink_*, comme le routeur, puisse lier blll-hub sans ce fichier.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

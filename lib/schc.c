@@ -2,6 +2,9 @@
  * @file
  * @brief Fragmentation SCHC de la BLLL, mode No-ACK sans compression : le
  * profil est décrit dans schc.h.
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
  */
 #include <stdbool.h>
 #include <stdint.h>

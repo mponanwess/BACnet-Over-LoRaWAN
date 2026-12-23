@@ -1,3 +1,9 @@
+/**
+ * @file
+ * @author mponanwess <mponanwess@icloud.com>
+ * @date 2026
+ * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
+ */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
