@@ -8,7 +8,7 @@
  * bibliothèque d'objets (sa table par défaut, device.c:1260-1265).
  *
  * Trois objets : le Device, son Network Port (netport.c) et le Binary
- * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seuls quatre
+ * Output de la sortie (sortie.c, bo.c de bacnet-stack). Seules cinq
  * propriétés du Binary Output s'écrivent (Device_Write_Property). Avec
  * l'heure, deux de plus : le Schedule qui la commande (planning.c,
  * schedule.c de bacnet-stack) et le Calendar que ses jours particuliers
@@ -528,10 +528,18 @@ static bool propriete_presente(BACNET_OBJECT_TYPE object_type,
 }
 
 /* Pour h_wp.c : un NULL écrit dans une propriété commandable n'est un
-   abandon de commande que si l'objet a un Priority_Array (wp.c:813-851) */
+   abandon de commande que si l'objet a un Priority_Array (wp.c:813-851).
+   Sans Priority_Array, wp.c rend Result(+) sans rien écrire, même si
+   l'objet n'existe pas ; un objet absent est donc dit en avoir un, pour
+   que l'écriture aille à Device_Write_Property, qui rend UNKNOWN_OBJECT
+   (15.9.1.3 ; la règle du NULL ne vaut que « if no other error conditions
+   exist », 15.9.2, p. 753) */
 bool Device_Objects_Property_List_Member(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, BACNET_PROPERTY_ID object_property)
 {
+    if (!Device_Valid_Object_Id(object_type, object_instance)) {
+        return object_property == PROP_PRIORITY_ARRAY;
+    }
     return propriete_presente(object_type, object_instance, object_property);
 }
 
@@ -621,6 +629,15 @@ static bool ecrire_sortie(BACNET_WRITE_PROPERTY_DATA *wp_data)
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
             return false;
+    }
+    /* Reliability ne s'écrit qu'avec Out_Of_Service TRUE (bo.c, comme
+       wp.c:636) ; un NULL n'y fait pas exception, la règle du NULL ne valant
+       que « if no other error conditions exist » (15.9.2, p. 753) */
+    if (wp_data->object_property == PROP_RELIABILITY &&
+        !Binary_Output_Out_Of_Service(wp_data->object_instance)) {
+        wp_data->error_class = ERROR_CLASS_PROPERTY;
+        wp_data->error_code = ERROR_CODE_WRITE_ACCESS_DENIED;
+        return false;
     }
     /* NULL dans une propriété non commandable qui ne l'accepte pas :
        l'écriture réussit sans rien changer (15.9.2, p. 753 ; 19.2).

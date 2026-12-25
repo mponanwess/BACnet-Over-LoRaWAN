@@ -16,8 +16,9 @@
  * par appel de blll_acces_task, comme la bibliothèque l'attend (blll.c).
  *
  * L'heure du réseau, comme lora-modem : tant que la bibliothèque la veut
- * (blll_heure_voulue), chaque trame emporte une DeviceTimeReq (TS001-1.0.4
- * §5.9, p. 41) : AT+LW=DTR avant elle (4.28.14 de la spécification AT).
+ * (blll_heure_voulue), chaque trame plus courte que la taille maximale
+ * emporte une DeviceTimeReq (TS001-1.0.4 §5.9, p. 41) : AT+LW=DTR avant elle
+ * (4.28.14 de la spécification AT).
  * Après son « Done », l'horloge du module, réglée par la DeviceTimeAns, est
  * lue (AT+RTC=UTCMS, 4.33) et remise à la bibliothèque, en UTC, par
  * blll_receive_heure. Elle part du 2000-01-01 à la mise sous tension : avant
@@ -68,7 +69,7 @@
 /* Pause entre deux tours de blll_acces_task */
 #define PAUSE_MS 10U
 /* Tant que le module n'a pas donné sa taille : le plus petit de l'EU868
-   (RP002, tableau 12, DR0 à DR2), comme acces-mqtt */
+   (RP002-1.0.4, tableau 12, DR0 à DR2), comme acces-mqtt */
 #define TAILLE_INCONNUE 51U
 /* Ports applicatifs de LoRaWAN (TS001 4.3.2) */
 #define FPORT_MIN 1U
@@ -910,7 +911,11 @@ bool blll_acces_send(uint8_t fport, const uint8_t *octets, uint16_t longueur,
     Trame_Confirmee = confirme;
     Trame_Fport = fport;
     Trame_Longueur = longueur;
-    Trame_Heure = blll_heure_voulue();
+    /* La DeviceTimeReq prend un octet de FOpts (TS001-1.0.4 §5.9 et
+       4.3.1.6) ; la taille maximale, lue avant elle, ne le compte pas
+       (RP002-1.0.4 2.4.6) : une trame de cette taille laisse la demande à
+       la suivante, au lieu d'être refusée par le module */
+    Trame_Heure = blll_heure_voulue() && (longueur < Max_Payload);
     Heure_Demandee = false;
     Phase = ENVOI;
     debug_printf("acces-at: trame %lu, FPort %u, %u octets, %s%s\n",

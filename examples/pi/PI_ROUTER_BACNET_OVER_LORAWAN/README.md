@@ -3,7 +3,7 @@ Le routeur BACnet Over LoRaWAN sur un Raspberry Pi : BACnet/IP sur le port Ether
 
 Il utilise la partie routeur de la librairie (lib/hub.c, lib/hub.h, lib/blll.h, lib/schc.c, lib/schc.h, lib/trame.c). L'accès au serveur LoRaWAN est [BACnetOverLoRaWAN/acces-ttn.c](BACnetOverLoRaWAN/acces-ttn.c) : The Things Network par MQTT. Pour un autre serveur LoRaWAN, remplacer ce fichier.
 
-Il donne aussi l'heure aux nœuds (TimeSynchronization), à leur arrivée puis chaque jour à 03:30, dans le fuseau de TZ (Europe/Paris par défaut, ROUTEUR_TZ dans .env pour un autre).
+Il ne donne pas l'heure aux nœuds par défaut : c'est le rôle d'un client ou d'un hyperviseur (TimeSynchronization), et les nœuds la demandent aussi au réseau LoRaWAN. Avec `-DROUTEUR_HEURE=1` ajouté à la commande gcc du Dockerfile, il la donne à leur arrivée puis chaque jour à 03:30, dans le fuseau de TZ (Europe/Paris par défaut, ROUTEUR_TZ dans .env pour un autre).
 
 # 2. Prérequis
 	* Docker sur le Pi, et un accès à Internet

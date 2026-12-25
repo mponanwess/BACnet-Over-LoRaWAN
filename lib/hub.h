@@ -5,8 +5,9 @@
  * client seulement (bibliothèque blll-hub), jamais dans le nœud.
  *
  * Le client est le membre local du hub. Le hub apprend VMAC <-> DevEUI sur
- * chaque uplink, remet au client ce qui lui est destiné, et envoie ses
- * messages en downlink : adressé vers un DevEUI, ou multicast.
+ * chaque uplink, et oublie un nœud resté T + 30 s sans trame (hub.c) ; il
+ * remet au client ce qui lui est destiné, et envoie ses messages en
+ * downlink : adressé vers un DevEUI, ou multicast.
  *
  * Étoile stricte : le hub ne relaie rien d'un nœud vers un autre. Un
  * uplink ne produit jamais de downlink, et la diffusion d'un nœud n'atteint
@@ -47,7 +48,8 @@ void blll_hub_get_my_address(BACNET_ADDRESS *my_address);
 
 /**
  * @brief Tâche d'une seconde, comme blll_maintenance_timer côté nœud :
- * l'Inactivity Timer des uplinks fragmentés en cours de reconstitution.
+ * l'Inactivity Timer des uplinks fragmentés en cours de reconstitution, et
+ * le retrait des nœuds restés T + 30 s sans trame.
  * @param seconds secondes écoulées depuis l'appel précédent
  */
 void blll_hub_maintenance_timer(uint16_t seconds);
@@ -70,9 +72,10 @@ bool blll_hub_vmac_entry_by_index(unsigned index, BACNET_VMAC_ENTRY *entry);
 
 /**
  * @brief Rappel de l'application quand le hub apprend un nœud : premier
- * uplink accepté d'une VMAC, ou nouveau DevEUI pour une VMAC. Le routeur
- * s'en sert pour donner l'heure au nœud (16.7). Il est appelé pendant la
- * réception : il note la VMAC, et l'application envoie ensuite.
+ * uplink accepté d'une VMAC, nouveau DevEUI pour une VMAC, ou retour d'un
+ * nœud retiré. Le routeur s'en sert pour donner l'heure au nœud (16.7),
+ * si sa liste de destinataires le couvre (vide par défaut). Il est appelé
+ * pendant la réception : il note la VMAC, et l'application envoie ensuite.
  * @param vmac la VMAC apprise
  */
 typedef void (*blll_hub_appris_t)(uint32_t vmac);

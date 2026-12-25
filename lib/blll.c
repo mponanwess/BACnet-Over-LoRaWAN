@@ -381,9 +381,14 @@ static void trame_recue(const uint8_t *octets, uint16_t longueur)
                 (unsigned)octets[1], (unsigned)octets[2], (unsigned)octets[3]);
             return;
     }
-    /* Ma propre diffusion, remise par le centre à tous les membres (Q3) */
+    /* Ma VMAC en source : le hub ne relaie rien d'un nœud à un autre
+       (étoile stricte, hub.h), la trame vient donc de l'application qui
+       porte le hub, réglée sur mon instance de Device. Une erreur de
+       configuration : l'instance est unique dans l'interréseau (12.1.1.3)
+       et sert de VMAC (H.7.2). */
     if (vmac == ma_vmac()) {
-        debug_printf("blll: ma propre trame (VMAC %06lX), jetée\n",
+        debug_printf("blll: VMAC source %06lX, la mienne (instance de Device "
+                     "en double, 12.1.1.3), trame jetée\n",
             (unsigned long)vmac);
         return;
     }
@@ -431,15 +436,24 @@ void blll_receive_frame(uint8_t fport, const uint8_t *octets,
     }
 }
 
-/* L'heure du réseau : le rappel de l'application, et si elle l'a reçue.
-   blll_init ne les remet pas : le rappel est donné avant. */
+/* L'heure du réseau : le rappel de l'application, si elle l'a reçue, et les
+   secondes avant de la redemander, BLLL_HEURE_PERIODE après chaque
+   réponse. blll_init ne les remet pas : le rappel est donné avant. */
+#ifndef BLLL_HEURE_PERIODE
+#define BLLL_HEURE_PERIODE 86400UL
+#endif
+#if (BLLL_HEURE_PERIODE < 1)
+#error "BLLL_HEURE_PERIODE : au moins 1 s"
+#endif
 static blll_heure_cb Heure_Rappel;
 static bool Heure_Recue;
+static uint32_t Heure_Dans;
 
 void blll_heure_set_callback(blll_heure_cb rappel)
 {
     Heure_Rappel = rappel;
     Heure_Recue = false;
+    Heure_Dans = 0;
 }
 
 bool blll_heure_voulue(void)
@@ -453,7 +467,27 @@ void blll_receive_heure(BACNET_DATE *date, BACNET_TIME *heure)
         return;
     }
     Heure_Recue = true;
+    Heure_Dans = BLLL_HEURE_PERIODE;
     Heure_Rappel(date, heure);
+}
+
+/* Le compte à rebours de l'heure : à zéro, elle est de nouveau voulue, et
+   la trame suivante la redemande (TS001-1.0.4 §5.9, p. 41 : sans fréquence
+   imposée) */
+static void heure_minuterie(uint16_t seconds)
+{
+    if (!Heure_Recue) {
+        return;
+    }
+    if (Heure_Dans > seconds) {
+        Heure_Dans -= seconds;
+        return;
+    }
+    Heure_Dans = 0;
+    Heure_Recue = false;
+    debug_printf("blll: heure redemandée au réseau (%lu s après la "
+                 "dernière)\n",
+        (unsigned long)BLLL_HEURE_PERIODE);
 }
 
 uint16_t blll_receive(BACNET_ADDRESS *src, uint8_t *pdu, uint16_t max_pdu,
@@ -509,6 +543,8 @@ void blll_maintenance_timer(uint16_t seconds)
 
     /* Inactivity Timer du paquet SCHC en cours de réception */
     schc_recepteur_minuterie(&Recepteur, seconds);
+    /* Avant l'annonce, qui ne compte rien avant le premier uplink */
+    heure_minuterie(seconds);
     if (Annonce_Dans == 0) {
         return;
     }

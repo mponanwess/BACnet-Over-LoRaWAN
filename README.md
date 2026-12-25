@@ -132,7 +132,7 @@ But : interroger le nœud et piloter sa LED depuis le réseau BACnet/IP.
 1. Relancer une découverte (Who-Is) dans Yabe : le Device 1 (NOEUD-STM32F446RET-1) apparaît derrière le routeur.
 2. Ouvrir le Device 1 : Yabe lit ses objets, dont le Binary Output 1 (LED-LD2).
 3. Écrire la Present_Value du Binary Output 1 : active allume la LED LD2, inactive l'éteint.
-4. Lire Local_Time et Local_Date du Device 1 : l'heure locale donnée par le routeur.
+4. Lire Local_Time et Local_Date du Device 1 : l'heure UTC du réseau LoRaWAN, ou l'heure locale d'un client qui l'a donnée (TimeSynchronization).
 5. Écrire le Weekly_Schedule du Schedule 1 (PLANNING-1), avec les valeurs 0 et 1 : la LED s'allume et s'éteint aux heures écrites, sans échange radio (essayé avec bacwp de bacnet-stack, pas encore avec Yabe).
 6. Écrire des jours particuliers (Exception_Schedule du Schedule 1) et les dates du Calendar 1 (CALENDRIER-1, Date_List) : pendant un jour particulier, ses heures l'emportent sur la semaine (essayé avec un outil d'encodage écrit pour l'essai ; bacwp ne sait pas écrire ces valeurs, et pas encore avec Yabe).
 
@@ -142,7 +142,7 @@ Un échange prend quelques secondes en DR5, mais une réponse en plusieurs fragm
 
 - Sans groupe multicast, le routeur n'apprend un nœud que sur une trame de ce nœud. Après un redémarrage du routeur, le nœud reste invisible jusqu'à sa prochaine trame : redémarrer le nœud, ou attendre son annonce, qu'il envoie après 2 h sans trame.
 - Au démarrage, le routeur envoie ses messages réseau (I-Am-Router-To-Network, Network-Number-Is) avant d'être connecté au serveur : ceux du réseau 2 sont perdus.
-- Le routeur donne l'heure locale à un nœud quand il l'apprend, puis chaque jour à 03:30 : un nœud déjà connu qui redémarre garde jusque-là l'heure UTC du réseau LoRaWAN.
+- Le routeur ne donne pas l'heure aux nœuds par défaut : c'est le rôle d'un client ou d'un hyperviseur (TimeSynchronization). Un nœud demande l'heure UTC au réseau LoRaWAN à son réveil, puis chaque jour.
 - Le planning et le Calendar du nœud sont en mémoire vive : au redémarrage du nœud, ce qui a été écrit est perdu et le planning de démonstration revient (du lundi au vendredi, LED allumée de 08:00 à 18:00, éteinte les jours fériés à date fixe).
 
 # Licence

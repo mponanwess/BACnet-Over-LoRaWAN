@@ -18,12 +18,21 @@
  * Il fournit l'interface B du hub. Les sujets portent l'ID TTN de
  * l'appareil, les uplinks portent aussi son DevEUI : l'accès apprend
  * DevEUI -> ID sur chaque uplink, la plus récente gagne, comme le hub.
+ * Table pleine : l'appareil entendu il y a le plus longtemps, parmi ceux
+ * qui n'ont aucun downlink en attente, laisse sa place au nouveau ; il ne
+ * reçoit plus de downlink avant son prochain uplink, qui le rapprend.
+ * Sans cela, une place ne serait jamais rendue : la table apprend aussi
+ * les appareils de l'application qui ne sont pas des nœuds BLLL.
  * Une diffusion part en un seul downlink multicast (TS001-1.0.4 §15.1,
  * p. 77) vers l'appareil multicast de l'application, TTN_GROUPE, par la
  * passerelle TTN_PASSERELLE : TTN ne sait pas quelle passerelle atteint
  * les membres d'un groupe, il faut la nommer à chaque envoi. Elle atteint
  * ainsi aussi les nœuds que le hub n'a pas encore entendus, par exemple
- * après son redémarrage. Mesuré le 2026-12-22
+ * après son redémarrage. Seule exception, un fragment de diffusion part en
+ * copies, par la file de chaque nœud connu : en groupe, il pourrait
+ * s'intercaler entre les fragments d'un downlink adressé à un nœud, qui
+ * jetterait alors les deux paquets ou l'un d'eux (RFC 9011 §5.6, p. 11 ;
+ * schc.h). Mesuré le 2026-12-22
  * (logs/2026-12-22-multicast-mesure.txt) : le groupe, ABP et classe C, doit
  * avoir la RX2 des nœuds (TS001-1.0.4 §15, p. 76-77), soit DR3 chez TTN,
  * réglée avant son premier downlink ou suivie d'un reset de son état MAC ;
@@ -104,7 +113,10 @@
 /* Renvoi d'un downlink sans down/sent, mesuré le 2026-12-22 : en classe
    C, down/sent arrive 0,67 à 1,01 s après la mise en file ; juste après un
    uplink, TTN garde le downlink pour RX1 (5 s) ou RX2 (6 s), et down/sent
-   arrive jusqu'à 6,6 s après l'uplink */
+   arrive jusqu'à 6,6 s après l'uplink. Ces délais supposent la classe C :
+   en classe A, un downlink attendrait l'uplink suivant dans la file de TTN,
+   et down/replace retirerait sans rien dire ceux qui y attendent encore
+   (essai R du 2026-12-22) */
 #define RENVOI_DELAI_MS 3000U
 #define RENVOI_APRES_UP_MS 7500U
 #define RENVOIS_MAX 2U
@@ -526,8 +538,42 @@ static void avancer(struct appareil *appareil, uint64_t maintenant)
 }
 
 /**
+ * @brief Table pleine : l'appareil entendu il y a le plus longtemps, parmi
+ * ceux qui n'ont aucun downlink en attente, laisse sa place au nouveau.
+ * @param texte le DevEUI du nouveau, en texte, pour le log
+ * @return false si tous les appareils ont un downlink en attente
+ */
+static bool remplacer_ancien(const uint8_t deveui[BLLL_DEVEUI_TAILLE],
+    const char *texte, const char *id)
+{
+    char ancien[DEVEUI_CHIFFRES + 1];
+    struct appareil *place = NULL;
+    unsigned i;
+
+    for (i = 0; i < BLLL_HUB_NOEUDS; i++) {
+        if (Appareils[i].nombre == 0 &&
+            (place == NULL || Appareils[i].dernier_up < place->dernier_up)) {
+            place = &Appareils[i];
+        }
+    }
+    if (place == NULL) {
+        return false;
+    }
+    ecrire_deveui(place->deveui, ancien);
+    debug_printf("acces-ttn: table pleine (%u), appareil %s (DevEUI %s, "
+                 "sans uplink depuis %lu s) remplacé par %s (DevEUI %s)\n",
+        (unsigned)BLLL_HUB_NOEUDS, place->id, ancien,
+        (unsigned long)((maintenant_ms() - place->dernier_up) / 1000U), id,
+        texte);
+    vider(place);
+    memcpy(place->deveui, deveui, BLLL_DEVEUI_TAILLE);
+    snprintf(place->id, sizeof(place->id), "%s", id);
+    return true;
+}
+
+/**
  * @brief Apprend DevEUI -> ID ; la plus récente gagne dans les deux sens,
- * comme le hub (hub.c, apprendre).
+ * comme le hub (hub.c, apprendre). Table pleine : remplacer_ancien.
  */
 static void apprendre(const uint8_t deveui[BLLL_DEVEUI_TAILLE], const char *id)
 {
@@ -566,8 +612,11 @@ static void apprendre(const uint8_t deveui[BLLL_DEVEUI_TAILLE], const char *id)
             return;
         }
     }
-    debug_printf("acces-ttn: table pleine (%u), appareil %s non appris\n",
-        (unsigned)BLLL_HUB_NOEUDS, id);
+    if (!remplacer_ancien(deveui, texte, id)) {
+        debug_printf("acces-ttn: table pleine (%u), tous avec un downlink en "
+                     "attente, appareil %s non appris\n",
+            (unsigned)BLLL_HUB_NOEUDS, id);
+    }
 }
 
 /**
@@ -999,9 +1048,10 @@ bool blll_hub_acces_send_groupe(
     unsigned parties = 0;
     unsigned i;
 
-    if (Groupe[0] != '\0') {
+    if (Groupe[0] != '\0' && fport != BLLL_FPORT_FRAGMENT_DESCENTE) {
         /* Un seul downlink pour tous les nœuds, même ceux que le hub n'a
-           pas encore entendus */
+           pas encore entendus ; un fragment, lui, part en copies (en-tête
+           du fichier) */
         if (!Connecte || !publier_downlink(Groupe, "push", fport, octets,
                              longueur, Passerelle)) {
             debug_printf("acces-ttn: diffusion vers %s impossible\n",

@@ -340,6 +340,7 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
         case PROP_TIME_SYNCHRONIZATION_INTERVAL:
         case PROP_ALIGN_INTERVALS:
         case PROP_INTERVAL_OFFSET:
+        case PROP_UTC_TIME_SYNCHRONIZATION_RECIPIENTS:
             len = temps_read_property(rpdata);
             break;
         default:
@@ -352,7 +353,13 @@ int Device_Read_Property(BACNET_READ_PROPERTY_DATA *rpdata)
 }
 
 /* Pour le gestionnaire de WriteProperty de bacnet-stack, qui demande si
-   un objet a un Priority_Array (wp.c:833-835) : aucun des nôtres n'en a */
+   un objet a un Priority_Array (wp.c:833-835) : aucun des nôtres n'en a.
+   Sans Priority_Array, wp.c rend Result(+) à un NULL écrit dans une
+   propriété commandable sans rien écrire, même si l'objet n'existe pas ;
+   un objet absent est donc dit en avoir un, pour que l'écriture aille à
+   Device_Write_Property, qui rend UNKNOWN_OBJECT (15.9.1.3 ; la règle du
+   NULL ne vaut que « if no other error conditions exist », 15.9.2,
+   p. 753) */
 bool Device_Objects_Property_List_Member(BACNET_OBJECT_TYPE object_type,
     uint32_t object_instance, BACNET_PROPERTY_ID object_property)
 {
@@ -368,7 +375,7 @@ bool Device_Objects_Property_List_Member(BACNET_OBJECT_TYPE object_type,
         return property_lists_member(
             Proprietes_Requises, Temps_Proprietes, NULL, object_property);
     }
-    return false;
+    return object_property == PROP_PRIORITY_ARRAY;
 }
 
 /**

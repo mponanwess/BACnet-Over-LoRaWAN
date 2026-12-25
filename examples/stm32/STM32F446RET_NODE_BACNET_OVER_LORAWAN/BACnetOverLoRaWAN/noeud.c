@@ -90,7 +90,14 @@ int main(int argc, char *argv[])
     uint16_t pdu_len;
 
     if (argc > 1) {
-        instance = strtoul(argv[1], NULL, 10);
+        instance = strtoul(argv[1], &fin, 10);
+        /* Un nombre décimal entier, de 0 à 4194302 (12.1.1) ; un nombre
+           trop grand donne ULONG_MAX, refusé lui aussi */
+        if (fin == argv[1] || *fin != '\0' ||
+            instance >= BACNET_MAX_INSTANCE) {
+            debug_printf("noeud: instance %s invalide (12.1.1)\n", argv[1]);
+            return EXIT_FAILURE;
+        }
     }
     mstimer_init();
     /* Avant le nom du Device, qui doit différer du sien (12.1.1.2) */
@@ -156,8 +163,8 @@ int main(int argc, char *argv[])
     apdu_set_confirmed_handler(
         SERVICE_CONFIRMED_WRITE_PROPERTY, handler_write_property);
 #if defined(NOEUD_HEURE)
-    /* L'heure locale du routeur (DM-TS-B : TimeSynchronization seulement,
-       K.5.12, p. 1107) */
+    /* L'heure locale d'un client, ou du routeur s'il la donne (DM-TS-B :
+       TimeSynchronization seulement, K.5.12, p. 1107) */
     apdu_set_unconfirmed_handler(
         SERVICE_UNCONFIRMED_TIME_SYNCHRONIZATION, handler_timesync);
     handler_timesync_set_callback_set(heure_recue);

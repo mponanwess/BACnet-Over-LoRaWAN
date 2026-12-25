@@ -11,7 +11,12 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define SERIAL_LINE_MAX 256
+/*
+ * As long as the bytes kept while waiting for an end of line (PENDING_MAX
+ * in serial.c), so that a line is never cut: a downlink of 242 bytes in
+ * hexadecimal takes about 510 characters.
+ */
+#define SERIAL_LINE_MAX 1024
 
 enum serial_read {
     SERIAL_NONE, /* no complete line yet */

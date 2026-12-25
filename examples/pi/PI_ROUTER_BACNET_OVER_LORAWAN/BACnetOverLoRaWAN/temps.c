@@ -13,13 +13,27 @@
  *   NPDU, 12 d'APDU, 4 d'en-tête BLLL : un downlink de 18 octets).
  * - À l'arrivée d'un nœud (le hub l'apprend), pour ce seul nœud ; puis
  *   périodiquement, d'après les propriétés standard du Device :
- *   Time_Synchronization_Recipients (12.11, p. 226), par défaut la
- *   diffusion sur le réseau BLLL ; Time_Synchronization_Interval,
- *   Align_Intervals et Interval_Offset (p. 228), par défaut 1440, vrai et
- *   210 : chaque jour à 03:30, après le changement d'heure de Paris (de
- *   02:00 à 03:00, ou de 03:00 à 02:00 : zdump, tzdata de l'image). Les
- *   deux envois sont automatiques : ils ne vont qu'aux destinataires de la
- *   liste, et une liste vide les interdit (16.7.2 ; 12.11, p. 226).
+ *   Time_Synchronization_Recipients (12.11, p. 226) ;
+ *   Time_Synchronization_Interval, Align_Intervals et Interval_Offset
+ *   (p. 228), par défaut 1440, vrai et 210 : chaque jour à 03:30, après le
+ *   changement d'heure de Paris (de 02:00 à 03:00, ou de 03:00 à 02:00 :
+ *   zdump, tzdata de l'image). Les deux envois sont automatiques : ils ne
+ *   vont qu'aux destinataires de la liste, et une liste vide les interdit
+ *   (16.7.2 ; 12.11, p. 226).
+ *
+ * Décidé le 2026-12-25 : donner l'heure aux nœuds n'est pas le travail du
+ * routeur, mais celui d'un client ou d'un hyperviseur ; les nœuds la
+ * demandent aussi au réseau LoRaWAN. Par défaut, la liste est donc vide :
+ * le routeur n'envoie rien. Construit avec ROUTEUR_HEURE (option CMake),
+ * il part d'une diffusion sur le réseau BLLL, et envoie de lui-même. Dans
+ * les deux cas la liste reste modifiable (12.11) : un client peut la
+ * remplir sans recompiler.
+ *
+ * UTC_Time_Synchronization_Recipients (p. 227) est présente parce que les
+ * cinq propriétés de la synchronisation vont ensemble (tableau 12-13,
+ * note 5, p. 222), et toujours vide : le routeur n'envoie pas
+ * UTCTimeSynchronization, les nœuds reçoivent l'heure locale. La liste
+ * vide s'y écrit ; un destinataire rend VALUE_OUT_OF_RANGE.
  *
  * La liste n'accepte que des Device (la VMAC d'un nœud est son instance)
  * et des adresses du réseau BLLL : diffusion (adresse MAC vide, 21,
@@ -33,8 +47,10 @@
  * l'exige modifiable (p. 226), et son envoi passe par datalink_send_pdu,
  * qui diffuse sur les deux ports du routeur.
  *
- * L'heure n'est pas corrigée du retard du downlink (moins d'une seconde
- * en classe C, mesuré sur TTN).
+ * L'heure n'est pas corrigée du retard du downlink. Mesuré sur TTN
+ * (essai H du 2026-12-22) : -6,45 s à l'arrivée d'un nœud, quand l'heure
+ * manque la RX1 de l'I-Am et part en classe C après la RX2 ; -1,1 s en
+ * diffusion.
  * @author mponanwess <mponanwess@icloud.com>
  * @date 2026
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0
@@ -61,9 +77,16 @@
 #define TEMPS_DESTINATAIRES 8U
 #define MINUTES_PAR_JOUR 1440U
 
+/* 1 : la liste part d'une diffusion sur le réseau BLLL ; 0 (par défaut) :
+   vide, le routeur ne donne pas l'heure de lui-même */
+#ifndef ROUTEUR_HEURE
+#define ROUTEUR_HEURE 0
+#endif
+
 const int32_t Temps_Proprietes[] = { PROP_LOCAL_TIME, PROP_LOCAL_DATE,
     PROP_TIME_SYNCHRONIZATION_RECIPIENTS, PROP_TIME_SYNCHRONIZATION_INTERVAL,
-    PROP_ALIGN_INTERVALS, PROP_INTERVAL_OFFSET, -1 };
+    PROP_ALIGN_INTERVALS, PROP_INTERVAL_OFFSET,
+    PROP_UTC_TIME_SYNCHRONIZATION_RECIPIENTS, -1 };
 
 /* Time_Synchronization_Recipients : les Destinataires_Nombre premières
    entrées */
@@ -244,8 +267,11 @@ static void envoi_periodique(void)
  * aussi le jour et les créneaux sont les mêmes) : créneaux à
  * Interval_Offset modulo l'intervalle, puis de l'intervalle en
  * intervalle, en heure locale ; le premier strictement après maintenant.
- * Le test sur le temps réel écarte les créneaux que le changement d'heure
- * rend absents ou doubles. Sinon : maintenant plus l'intervalle.
+ * Sinon : maintenant plus l'intervalle. Les jours de changement d'heure,
+ * mktime décale d'une heure un créneau absent et ne sert qu'une fois un
+ * créneau doublé : un envoi peut alors partir en retard, d'au plus une
+ * heure ou un intervalle ; jamais avec le défaut, 03:30 (t-planif,
+ * relecture du 2026-12-24).
  */
 static void planifier(time_t maintenant)
 {
@@ -328,11 +354,14 @@ void temps_init(uint16_t reseau_blll)
 
     Reseau_Blll = reseau_blll;
     memset(Destinataires, 0, sizeof(Destinataires));
-    memset(&diffusion, 0, sizeof(diffusion));
-    /* adresse MAC vide : diffusion sur ce réseau (21, BACnetAddress) */
-    diffusion.net = reseau_blll;
-    bacnet_recipient_address_set(&Destinataires[0].recipient, &diffusion);
-    Destinataires_Nombre = 1;
+    Destinataires_Nombre = 0;
+    if (ROUTEUR_HEURE) {
+        memset(&diffusion, 0, sizeof(diffusion));
+        /* adresse MAC vide : diffusion sur ce réseau (21, BACnetAddress) */
+        diffusion.net = reseau_blll;
+        bacnet_recipient_address_set(&Destinataires[0].recipient, &diffusion);
+        Destinataires_Nombre = 1;
+    }
     Intervalle = MINUTES_PAR_JOUR;
     Aligne = true;
     Decalage = 210U;
@@ -434,6 +463,9 @@ int temps_read_property(BACNET_READ_PROPERTY_DATA *rpdata)
             return encode_application_boolean(apdu, Aligne);
         case PROP_INTERVAL_OFFSET:
             return encode_application_unsigned(apdu, Decalage);
+        case PROP_UTC_TIME_SYNCHRONIZATION_RECIPIENTS:
+            /* toujours vide : 0 octet */
+            return 0;
         default:
             rpdata->error_class = ERROR_CLASS_PROPERTY;
             rpdata->error_code = ERROR_CODE_UNKNOWN_PROPERTY;
@@ -469,6 +501,21 @@ static int destinataire_decode(uint32_t instance, uint8_t *apdu, size_t taille)
     return len;
 }
 
+/* Même destinataire : même Device, ou même adresse (réseau et MAC). Pas
+   bacnet_recipient_same, qui rend vrai pour deux Device d'instances
+   différentes (bacdest.c:77-85) */
+static bool destinataire_meme(
+    const BACNET_RECIPIENT *a, const BACNET_RECIPIENT *b)
+{
+    if (a->tag != b->tag) {
+        return false;
+    }
+    if (a->tag == BACNET_RECIPIENT_TAG_DEVICE) {
+        return a->type.device.instance == b->type.device.instance;
+    }
+    return bacnet_address_net_same(&a->type.address, &b->type.address);
+}
+
 /* Pour bacnet_list_write : vide la liste (apdu NULL) ou ajoute un élément
    déjà vérifié par destinataire_decode ; un doublon n'est pas ajouté,
    comme dans bacnet_list_write (« add each unique element ») */
@@ -487,7 +534,7 @@ static BACNET_ERROR_CODE destinataire_ajoute(
         return ERROR_CODE_INVALID_DATA_ENCODING;
     }
     for (i = 0; i < Destinataires_Nombre; i++) {
-        if (bacnet_recipient_same(&Destinataires[i].recipient, &r)) {
+        if (destinataire_meme(&Destinataires[i].recipient, &r)) {
             return ERROR_CODE_SUCCESS;
         }
     }
@@ -496,6 +543,27 @@ static BACNET_ERROR_CODE destinataire_ajoute(
     }
     bacnet_recipient_copy(&Destinataires[Destinataires_Nombre].recipient, &r);
     Destinataires_Nombre++;
+    return ERROR_CODE_SUCCESS;
+}
+
+/* UTC_Time_Synchronization_Recipients, toujours vide : un destinataire
+   bien formé ou non accepté rend VALUE_OUT_OF_RANGE, le reste comme
+   destinataire_decode */
+static int destinataire_utc_decode(
+    uint32_t instance, uint8_t *apdu, size_t taille)
+{
+    int len = destinataire_decode(instance, apdu, taille);
+
+    return (len > 0) ? BACNET_STATUS_ERANGE : len;
+}
+
+/* Rien à vider ni à ajouter : la liste reste vide */
+static BACNET_ERROR_CODE destinataire_utc_ajoute(
+    uint32_t instance, uint8_t *apdu, size_t taille)
+{
+    (void)instance;
+    (void)apdu;
+    (void)taille;
     return ERROR_CODE_SUCCESS;
 }
 
@@ -560,6 +628,17 @@ bool temps_write_property(BACNET_WRITE_PROPERTY_DATA *wp_data)
             }
             Decalage = (uint32_t)valeur;
             break;
+        case PROP_UTC_TIME_SYNCHRONIZATION_RECIPIENTS:
+            /* rien ne change : ni journal ni planification */
+            wp_data->error_code = bacnet_list_write(wp_data->object_instance,
+                wp_data->array_index, destinataire_utc_decode,
+                destinataire_utc_ajoute, 0, wp_data->application_data,
+                (size_t)wp_data->application_data_len);
+            if (wp_data->error_code != ERROR_CODE_SUCCESS) {
+                wp_data->error_class = ERROR_CLASS_PROPERTY;
+                return false;
+            }
+            return true;
         default:
             wp_data->error_class = ERROR_CLASS_PROPERTY;
             wp_data->error_code = ERROR_CODE_UNKNOWN_PROPERTY;

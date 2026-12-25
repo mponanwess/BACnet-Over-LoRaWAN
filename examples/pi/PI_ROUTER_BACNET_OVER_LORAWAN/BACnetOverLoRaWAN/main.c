@@ -28,9 +28,12 @@
  * Network_Number des ports et ReinitializeDevice (16.4), exécuté après le
  * SimpleACK : ACTIVATE_CHANGES applique les numéros écrits et les annonce,
  * WARMSTART relance le programme avec eux, COLDSTART sans eux.
- * Heure (temps.c) : le routeur envoie TimeSynchronization (16.7) aux nœuds
- * du réseau BLLL, à l'arrivée de chacun puis chaque jour à 03:30 par
- * défaut, d'après les propriétés de temps de son Device (12.11).
+ * Heure (temps.c) : le routeur peut envoyer TimeSynchronization (16.7) aux
+ * nœuds du réseau BLLL, à l'arrivée de chacun puis chaque jour à 03:30
+ * par défaut, d'après les propriétés de temps de son Device (12.11). Sa
+ * liste de destinataires est vide par défaut, et il n'envoie rien tant
+ * qu'un client ne la remplit pas ; construit avec ROUTEUR_HEURE, elle
+ * part d'une diffusion sur le réseau BLLL.
  *
  * Usage : routeur [instance]
  */
@@ -253,6 +256,13 @@ static void dnet_add(uint16_t snet, uint16_t net, const BACNET_ADDRESS *addr)
     DNET *prior_dnet = NULL;
     unsigned int i = 0;
 
+    /* 0 et X'FFFF' ne sont pas des numéros de réseau joignables (6.2.2.1 :
+       SNET de 1 à 65534 ; 12.56 : 0 = numéro inconnu) : une route vers 0
+       détournerait le trafic local */
+    if ((net == 0) || (net == BACNET_BROADCAST_NETWORK)) {
+        debug_printf("routeur: route vers le réseau %u ignorée\n", (unsigned)net);
+        return;
+    }
     /* make sure NETs are not repeated */
     dnet = dnet_find(net, NULL);
     if (dnet) {
@@ -628,10 +638,9 @@ static void send_reject_message_to_network(
     /* encode the reject reason */
     Tx_Buffer[pdu_len] = reject_reason;
     pdu_len++;
-    if (dnet) {
-        len = encode_unsigned16(&Tx_Buffer[pdu_len], dnet);
-        pdu_len += len;
-    }
+    /* le numéro de réseau (2 octets) suit toujours le motif (6.4.4), même 0 */
+    len = encode_unsigned16(&Tx_Buffer[pdu_len], dnet);
+    pdu_len += len;
     /* Now send the message */
     port_send_pdu(snet, &dest, &npdu_data, &Tx_Buffer[0], pdu_len);
 }
@@ -1077,6 +1086,15 @@ static void routed_apdu_handler(
             the originating device shall use a broadcast MAC address
             on the originating network so that all attached routers may
             receive the message and propagate it further. */
+        if (npdu->hop_count <= 1) {
+            /* 0 après décrément : jeté sans rediffusion (6.2.3, 6.3.2) ;
+               l'application du routeur le traite quand même
+               (my_routing_npdu_handler) */
+            debug_printf("routeur: diffusion globale de Hop Count %u, non "
+                         "rediffusée\n",
+                (unsigned)npdu->hop_count);
+            return;
+        }
         datalink_get_broadcast_address(&local_dest);
         npdu->hop_count--;
         routed_src_address(&router_src, snet, src);
@@ -1151,27 +1169,25 @@ static void routed_apdu_handler(
         debug_log_fprintf(
             DEBUG_LOG_DEBUG, stderr, "Routing to Unknown Route %u\n",
             (unsigned)dest->net);
-        /* Case 3: a global broadcast is required. */
-        dest->mac_len = 0;
-        npdu->hop_count--;
-        /* encode both source and destination */
+        /*  Réseau inconnu (6.5.4, 6.6.3.1) : Who-Is-Router-To-Network sur les
+            autres ports, puis Reject-Message-To-Network motif 1 à
+            l'expéditeur ; la requête n'est pas diffusée (le troisième cas de
+            6.5.4 est X'FFFF', traité plus haut). Version minimale : le refus
+            part aussitôt, la route apprise en réponse servira au prochain
+            essai du client. */
+        /* la route vers SNET est apprise comme dans les autres cas */
         routed_src_address(&router_src, snet, src);
-        pdu_len = routed_npdu_apdu_encode(
-            &Tx_Buffer[0], dest, &router_src, npdu, apdu, apdu_len);
-        if (pdu_len > 0) {
-            /* send to all other ports */
-            port = Router_Table_Head;
-            while (port != NULL) {
-                if (port->net != snet) {
-                    routed_send_pdu(
-                        snet, src, port->net, dest->net, dest, npdu, pdu_len);
-                }
-                port = port->next;
+        port = Router_Table_Head;
+        while (port != NULL) {
+            if (port->net != snet) {
+                send_who_is_router_to_network(port->net, dest->net);
             }
+            port = port->next;
         }
-        /*  If the next router is unknown, an attempt shall be made to
-            identify it using a Who-Is-Router-To-Network message. */
-        send_who_is_router_to_network(0, dest->net);
+        debug_printf("routeur: réseau %u inconnu, refusé (motif 1)\n",
+            (unsigned)dest->net);
+        send_reject_message_to_network(
+            snet, src, NETWORK_REJECT_NO_ROUTE, dest->net);
     }
 }
 
@@ -1367,7 +1383,14 @@ static void ports_activer(void)
         debug_printf("routeur: ACTIVATE_CHANGES, numéros inchangés\n");
         return;
     }
-    /* les ports sont les deux premières entrées de la table (ports_init) */
+    /* les ports sont les deux premières entrées de la table (ports_init) ;
+       les routes apprises sous les anciens numéros sont oubliées, comme au
+       WARMSTART : une route vers le nouveau numéro d'un port le masquerait
+       (dnet_find, 6.6.1) */
+    for (port = Router_Table_Head; port != NULL; port = port->next) {
+        dnet_cleanup(port->dnets);
+        port->dnets = NULL;
+    }
     port = Router_Table_Head;
     port->net = bip_net;
     port->next->net = blll_net;
@@ -1586,7 +1609,8 @@ int main(int argc, char *argv[])
         if (elapsed_seconds) {
             last_seconds = current_seconds;
             bvlc_maintenance_timer(elapsed_seconds);
-            /* Inactivity Timer des uplinks fragmentés */
+            /* Inactivity Timer des uplinks fragmentés ; retrait des nœuds
+               restés T + 30 s sans trame */
             blll_hub_maintenance_timer(elapsed_seconds);
         }
         if (Exit_Requested) {

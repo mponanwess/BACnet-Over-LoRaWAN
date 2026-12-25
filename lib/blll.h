@@ -28,14 +28,16 @@
 #define BLLL_FONCTION_DIFFUSION 0x02U /* U.2.3 Original-Broadcast-NPDU */
 #define BLLL_FONCTION_ANNONCE 0x09U /* U.2.10 Register-Foreign-Device */
 
-/* DevEUI, l'adresse native d'un nœud : un EUI-64 (TS001 l. 1401), comme
-   l'adresse native d'un nœud ZigBee (O.6.1) */
+/* DevEUI, l'adresse native d'un nœud : un EUI-64 (TS001 l. 1401). Un nœud
+   ZigBee a lui aussi un EUI64 dans son adresse native, avec le point d'accès
+   BACnet (O.6.1) */
 #define BLLL_DEVEUI_TAILLE 8U
 
 /* VMAC = instance du Device, sur 3 octets, poids fort en premier (H.7.2) */
 #define BLLL_VMAC_TAILLE 3U
-/* Aucun objet ne porte l'instance 4194303 (12.1.1) : la VMAC FFFFFF reste
-   libre pour la diffusion */
+/* Aucun objet ne porte l'instance 4194303 (12.1.1). La VMAC d'un Device
+   commence par les bits 00 (H.7.2) : FFFFFF n'est celle d'aucun nœud, et
+   sert à la diffusion comme pour ZigBee (h_bzll.c:525) */
 #define BLLL_VMAC_MAX 4194302UL
 
 /* En-tête d'une diffusion : la fonction, puis la VMAC de l'auteur (U.2.3.1,
@@ -50,9 +52,13 @@
    durée de vie T sur 2 octets (U.2.10.1, sans le type ni la longueur) */
 #define BLLL_ANNONCE_TAILLE (1U + BLLL_VMAC_TAILLE + 2U)
 
-/* Durée de vie T annoncée, en secondes. Le nœud s'annonce après T/2 sans
-   uplink ; le hub le garde T + 30 s après son dernier message (U.4.5.5).
-   Avec TTN par exemple (30 s d'antenne par jour), 14400 tient même en SF12. */
+/* Durée de vie T annoncée, en secondes (U.2.10.1). Le nœud s'annonce après
+   T/2 sans uplink. Le hub retire son entrée après T + 30 s sans trame de
+   lui (U.4.5.5, mais relancée par toute trame, pas seulement l'annonce),
+   et compte avec cette valeur avant sa première annonce. Avec 14400, un
+   nœud muet s'annonce 12 fois par jour, 1,3 s d'antenne chacune en SF12,
+   soit 16 s par jour ; la bande en permet 36 par heure (1 %, ETSI EN 300
+   220-2 V3.3.1, 4.2.4 tableau 4 et 4.4.3.2). */
 #ifndef BLLL_ANNONCE_TTL
 #define BLLL_ANNONCE_TTL 14400U
 #endif
@@ -77,10 +83,13 @@
    VMAC de destination (Q5) */
 #define BLLL_ENTETE_DESCENTE (1U + BLLL_VMAC_TAILLE)
 
-/* Plus grande trame : en-tête adressé (7 octets) + NPDU de 501 octets, soit
-   un APDU de 480 octets et le plus long NPCI (21 octets) (135-2020,
-   tableau 6-1 et 20.1.2.5). Réglable à la construction : 234 pour le
-   plafond 228 (NPDU de 227, APDU de 206, Q4). De 78 (APDU de 50,
+/* Plus grande trame : en-tête adressé (7 octets) + NPDU de 501 octets
+   (135-2020, tableau 6-1, p. 61), où tient un APDU de 480 octets
+   (20.1.2.5, p. 830). Le NPCI d'un message vers ou depuis un nœud fait au
+   plus 13 octets (étoile stricte, aucun réseau de transit) ; le plus long
+   que permet le tableau 6-2 (p. 66) en fait 22. Réglable à la
+   construction : 234 pour l'ancien plafond (NPDU de 227, APDU de 206, Q4),
+   un octet sous les 228 de LonTalk (tableau 6-1). De 78 (APDU de 50,
    5.2.1.2 c) à 1504 (NPDU de 1497, tableau 6-1). */
 #ifndef BLLL_TRAME_MAX
 #define BLLL_TRAME_MAX 508U
@@ -196,6 +205,15 @@ BLLL_LECTURE blll_trame_lire_montante(const uint8_t *trame, uint16_t longueur,
     uint8_t *fonction, uint32_t *source, uint32_t *destination,
     const uint8_t **npdu, uint16_t *npdu_longueur);
 
+/**
+ * @brief Lit la durée de vie T d'une annonce, poids fort en premier
+ * (U.2.10.1).
+ * @param trame une annonce que blll_trame_lire_montante a acceptée, donc de
+ * BLLL_ANNONCE_TAILLE octets
+ * @return T, en secondes
+ */
+uint16_t blll_trame_lire_ttl(const uint8_t *trame);
+
 /* Interface A, vers bacnet-stack : les mêmes fonctions que bzll_*.
    Les datalink_* de bacnet-stack (BACDL_CUSTOM) les appellent. */
 bool blll_init(const char *ifname);
@@ -231,8 +249,9 @@ unsigned blll_vmac_count(void);
 /**
  * @brief Donne une entrée de la table des VMAC, comme
  * BZLL_VMAC_Entry_By_Index et VMAC_Entry_By_Index : la VMAC sur 3 octets,
- * puis l'adresse native, le DevEUI sur 8 octets, poids fort en premier
- * (Virtual_MAC_Address_Table, 12.56).
+ * puis l'adresse native, le DevEUI sur 8 octets, poids fort en premier comme
+ * on l'écrit, alors que LoRaWAN l'envoie poids faible en premier (TS001
+ * l. 322-323). C'est une entrée de Virtual_MAC_Address_Table (12.56, p. 562).
  * @param index de 0 à blll_vmac_count() - 1
  * @param entry [out] l'entrée ; son champ next n'est pas touché
  * @return false si l'entrée n'existe pas ; entry n'est alors pas touchée
@@ -261,15 +280,19 @@ bool blll_acces_deveui(uint8_t deveui[BLLL_DEVEUI_TAILLE]);
 void blll_receive_frame(uint8_t fport, const uint8_t *octets,
     uint16_t longueur);
 
-/* L'heure du réseau LoRaWAN, demandée au réveil du nœud (DeviceTimeReq,
-   TS001-1.0.4 §5.9, p. 41), en UTC. Avec un rappel, l'accès la demande avec
-   chaque trame jusqu'à la recevoir, puis la remet à la bibliothèque, qui la
-   passe à l'application. Sans rappel, rien n'est demandé. */
+/* L'heure du réseau LoRaWAN, demandée au réveil du nœud puis
+   BLLL_HEURE_PERIODE secondes après chaque réponse, 86400 par défaut
+   (DeviceTimeReq, TS001-1.0.4 §5.9, p. 41), en UTC. Avec un rappel, l'accès
+   la demande avec chaque trame jusqu'à la recevoir, puis la remet à la
+   bibliothèque, qui la passe à l'application. Sans rappel, rien n'est
+   demandé. Pas de trame à part : la demande attend la trame suivante, au
+   plus tard l'annonce. */
 typedef void (*blll_heure_cb)(BACNET_DATE *date, BACNET_TIME *heure);
 /* Fournie par la bibliothèque, appelée par l'application avant blll_init */
 void blll_heure_set_callback(blll_heure_cb rappel);
 /* Interface B, dans l'autre sens : fournies par la bibliothèque, appelées
-   par l'accès. true tant que l'heure est voulue et pas encore reçue. */
+   par l'accès. true tant que l'heure est voulue : pas encore reçue, ou
+   redemandée. */
 bool blll_heure_voulue(void);
 void blll_receive_heure(BACNET_DATE *date, BACNET_TIME *heure);
 

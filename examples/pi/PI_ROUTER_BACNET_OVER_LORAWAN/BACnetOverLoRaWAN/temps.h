@@ -18,12 +18,13 @@
 #include "bacnet/wp.h"
 
 /* Les propriétés optionnelles du Device que temps.c porte, terminées par
-   -1 : Local_Time, Local_Date et les quatre de la synchronisation */
+   -1 : Local_Time, Local_Date et les cinq de la synchronisation */
 extern const int32_t Temps_Proprietes[];
 
 /**
- * @brief Valeurs par défaut : diffusion sur le réseau BLLL, chaque jour à
- * 03:30. À appeler après ports_init.
+ * @brief Valeurs par défaut : liste des destinataires vide, rien n'est
+ * envoyé (avec ROUTEUR_HEURE : diffusion sur le réseau BLLL) ; chaque jour
+ * à 03:30. À appeler après ports_init.
  * @param reseau_blll le numéro du réseau BLLL
  */
 void temps_init(uint16_t reseau_blll);

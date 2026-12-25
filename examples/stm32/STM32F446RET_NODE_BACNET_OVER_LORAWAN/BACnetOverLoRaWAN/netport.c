@@ -28,12 +28,13 @@
 
 #include "blll.h"
 
-/* Port ID 0 est réservé au port de configuration (clause 6, p. 70) */
+/* L'instance est le Port ID du réseau (12.56, Object_Identifier, p. 547),
+   et un Port ID de 0 purge les entrées du DNET dans Initialize-Routing-Table
+   (clause 6, p. 70) : le seul port prend 1 */
 #define INSTANCE 1U
 #define NOM "BACnet/LoRaWAN Port"
-/* Valeur propriétaire provisoire : de 64 à 255, les valeurs sont laissées
-   aux fabricants (clause 21) et se lisent avec le Vendor_Identifier du
-   Device (23.1) */
+/* Valeur propriétaire provisoire : BACnetNetworkType laisse les valeurs de
+   64 à 255 aux extensions (clause 21, p. 916 ; tableau 23-1, p. 956) */
 #define NETWORK_TYPE_BLLL 99U
 
 /* Les 16 propriétés présentes, dans l'ordre du tableau 12-71 (p. 542-543),

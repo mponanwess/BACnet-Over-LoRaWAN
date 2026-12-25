@@ -22,13 +22,29 @@
 
 /* Table des nœuds connus. La plus récente gagne : toute entrée qui a la
    même VMAC ou le même DevEUI qu'un nouvel uplink est remplacée (O.6.1,
-   p. 1182 ; bzllvmac.c:138-155). Pas encore de purge. */
+   p. 1182 ; bzllvmac.c:138-155).
+
+   Une entrée périmée est retirée (O.6.1) : après T + 30 s sans trame
+   entière de son nœud, T étant la durée de vie de sa dernière annonce,
+   comme une entrée de la FDT d'un BBMD (U.4.5.5 ; bvlc.c:1572-1576 et
+   bvlc_foreign_device_table_maintenance_timer). Deux écarts, voulus : la
+   minuterie repart à toute trame, et pas seulement à l'annonce, puisque
+   le nœud ne s'annonce qu'après T/2 sans uplink ; et le hub n'interroge
+   pas le nœud avant de le retirer, comme le fait la BZLL (O.6.1) : chaque
+   downlink coûte cher, et l'annonce régulière tient lieu de réponse. */
 struct noeud {
     uint32_t vmac;
     uint8_t deveui[BLLL_DEVEUI_TAILLE];
     /* DTag du dernier downlink fragmenté vers ce nœud */
     uint8_t dtag;
+    /* T de sa dernière annonce, BLLL_ANNONCE_TTL avant la première */
+    uint16_t ttl;
+    /* Secondes avant son retrait */
+    uint32_t reste;
 };
+
+/* La période de grâce ajoutée à T, fixe (U.4.5.5) */
+#define GRACE_SECONDES 30U
 
 static struct noeud Noeuds[BLLL_HUB_NOEUDS];
 static unsigned Noeuds_Nombre;
@@ -55,11 +71,16 @@ static struct reconstitution Reconstitutions[BLLL_HUB_NOEUDS];
    sont remis d'un coup à l'accès, à la suite, et partent dans cet ordre :
    l'accès simulé les met dans la file du réseau, l'accès TTN les publie
    un à un, chacun au down/sent du précédent. Le DTag
-   change à chaque message vers un même nœud, et vers le groupe. Tant que
-   l'accès fait d'une diffusion une copie par nœud (TTN, simulateur), un
-   message de groupe ne se glisse jamais entre les fragments d'un message
-   adressé (RFC 9011 §5.6) ; un vrai multicast demanderait un FPort à part
-   pour les fragments de groupe (RFC 8724 §8.2.4). */
+   change à chaque message vers un même nœud, et vers le groupe. Celui d'un
+   nœud retiré puis rappris repart de 0, comme après un redémarrage du
+   routeur : sans conséquence, le nœud commence un nouveau paquet à chaque
+   FCN 0, et le RCS jette un mélange de deux paquets (RFC 8724 §8.2.4 : des
+   DTag différents seulement pour des envois qui peuvent se chevaucher).
+   Tant que l'accès fait d'une diffusion une copie par nœud (TTN,
+   simulateur), un message de groupe ne se glisse jamais entre les
+   fragments d'un message adressé (RFC 9011 §5.6) ; un vrai multicast
+   demanderait un FPort à part pour les fragments de groupe (RFC 8724
+   §8.2.4). */
 static SCHC_EMETTEUR Emetteur;
 static uint8_t Dtag_Groupe;
 
@@ -136,12 +157,15 @@ static SCHC_RECEPTEUR *recepteur_de(const uint8_t *deveui)
 }
 
 /**
- * @brief Apprend VMAC <-> DevEUI depuis un uplink accepté.
+ * @brief Apprend VMAC <-> DevEUI depuis une trame montante entière.
+ * @return l'entrée du nœud, nouvelle ou non, dont l'appelant relance la
+ * minuterie ; NULL si la table est pleine
  */
-static void apprendre(uint32_t vmac, const uint8_t *deveui)
+static struct noeud *apprendre(uint32_t vmac, const uint8_t *deveui)
 {
     char ancien[2U * BLLL_DEVEUI_TAILLE + 1U];
     char nouveau[2U * BLLL_DEVEUI_TAILLE + 1U];
+    struct noeud *noeud;
     unsigned i = 0;
     bool meme_vmac;
     bool meme_deveui;
@@ -151,7 +175,7 @@ static void apprendre(uint32_t vmac, const uint8_t *deveui)
         meme_deveui =
             memcmp(Noeuds[i].deveui, deveui, BLLL_DEVEUI_TAILLE) == 0;
         if (meme_vmac && meme_deveui) {
-            return;
+            return &Noeuds[i];
         }
         if (!meme_vmac && !meme_deveui) {
             i++;
@@ -173,17 +197,34 @@ static void apprendre(uint32_t vmac, const uint8_t *deveui)
     if (Noeuds_Nombre == BLLL_HUB_NOEUDS) {
         debug_printf("blll-hub: table pleine (%u nœuds), %06lX non appris\n",
             (unsigned)BLLL_HUB_NOEUDS, (unsigned long)vmac);
-        return;
+        return NULL;
     }
-    Noeuds[Noeuds_Nombre].vmac = vmac;
-    memcpy(Noeuds[Noeuds_Nombre].deveui, deveui, BLLL_DEVEUI_TAILLE);
-    Noeuds[Noeuds_Nombre].dtag = 0;
-    Noeuds_Nombre++;
+    noeud = &Noeuds[Noeuds_Nombre++];
+    noeud->vmac = vmac;
+    memcpy(noeud->deveui, deveui, BLLL_DEVEUI_TAILLE);
+    noeud->dtag = 0;
+    noeud->ttl = BLLL_ANNONCE_TTL;
     debug_printf("blll-hub: %06lX appris, DevEUI %s\n", (unsigned long)vmac,
         texte_deveui(nouveau, deveui));
     if (Rappel_Appris != NULL) {
         Rappel_Appris(vmac);
     }
+    return noeud;
+}
+
+/**
+ * @brief Retire l'entrée périmée index : la dernière prend sa place.
+ */
+static void retirer_perimee(unsigned index)
+{
+    char texte[2U * BLLL_DEVEUI_TAILLE + 1U];
+
+    debug_printf("blll-hub: %06lX retiré, DevEUI %s : aucune trame en %lu s "
+                 "(T + 30 s)\n",
+        (unsigned long)Noeuds[index].vmac,
+        texte_deveui(texte, Noeuds[index].deveui),
+        (unsigned long)Noeuds[index].ttl + GRACE_SECONDES);
+    Noeuds[index] = Noeuds[--Noeuds_Nombre];
 }
 
 void blll_hub_appris_set(blll_hub_appris_t rappel)
@@ -336,6 +377,7 @@ static void trame_montante_recue(
     uint32_t destination = 0;
     const uint8_t *npdu = NULL;
     uint16_t npdu_longueur = 0;
+    struct noeud *noeud;
 
     switch (blll_trame_lire_montante(octets, longueur, &fonction, &source,
         &destination, &npdu, &npdu_longueur)) {
@@ -357,10 +399,18 @@ static void trame_montante_recue(
             debug_printf("blll-hub: VMAC invalide (12.1.1), trame jetée\n");
             return;
     }
-    /* Sa source reste valable, même si la trame n'est pas pour le client */
-    apprendre(source, deveui);
+    /* Sa source reste valable, même si la trame n'est pas pour le client :
+       sa minuterie repart, avec le T de l'annonce s'il en apporte un */
+    noeud = apprendre(source, deveui);
+    if (noeud != NULL) {
+        if (fonction == BLLL_FONCTION_ANNONCE) {
+            noeud->ttl = blll_trame_lire_ttl(octets);
+        }
+        noeud->reste = (uint32_t)noeud->ttl + GRACE_SECONDES;
+    }
     if (fonction == BLLL_FONCTION_ANNONCE) {
-        debug_printf("blll-hub: annonce de %06lX\n", (unsigned long)source);
+        debug_printf("blll-hub: annonce de %06lX, durée de vie %u s\n",
+            (unsigned long)source, (unsigned)blll_trame_lire_ttl(octets));
         return;
     }
     if (fonction == BLLL_FONCTION_ADRESSEE && destination != ma_vmac()) {
@@ -422,6 +472,16 @@ void blll_hub_maintenance_timer(uint16_t seconds)
 
     for (i = 0; i < BLLL_HUB_NOEUDS; i++) {
         schc_recepteur_minuterie(&Reconstitutions[i].recepteur, seconds);
+    }
+    /* Les entrées périmées, décomptées comme celles de la FDT (bvlc.c) */
+    i = 0;
+    while (i < Noeuds_Nombre) {
+        if (Noeuds[i].reste > seconds) {
+            Noeuds[i].reste -= seconds;
+            i++;
+        } else {
+            retirer_perimee(i);
+        }
     }
 }
 

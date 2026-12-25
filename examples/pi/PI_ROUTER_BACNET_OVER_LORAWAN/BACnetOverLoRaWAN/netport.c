@@ -46,10 +46,12 @@
 /* Valeur propriétaire provisoire, comme le port du nœud : de 64 à 255, les
    valeurs sont laissées aux fabricants (clause 21) */
 #define NETWORK_TYPE_BLLL 99U
-/* Le plus grand APDU de la BLLL, comme le port du nœud
-   (lib/blll/CMakeLists.txt, BLLL_MAX_APDU par défaut) ; le routeur est
-   compilé avec celui de BACnet/IP */
-#define APDU_LENGTH_BLLL 206U
+/* Le plus grand APDU de la BLLL, celui que disent les nœuds (BLLL_MAX_APDU
+   par défaut, lib/blll/CMakeLists.txt) : le NPDU de la plus grande trame,
+   moins les 21 octets qui séparent 501 de 480 (tableau 6-1 et 20.1.2.5).
+   480 au plafond 501, 206 avec BLLL_TRAME_MAX=234. Le routeur est compilé
+   avec le MAX_APDU de BACnet/IP (12.56, APDU_Length) */
+#define APDU_LENGTH_BLLL (BLLL_TRAME_MAX - BLLL_ENTETE_ADRESSEE - 21U)
 /* Au plus 3 serveurs DNS, comme MAXNS de resolv.conf */
 #define DNS_MAX 3U
 #define IPV4_TAILLE 4U

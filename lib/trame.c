@@ -78,6 +78,11 @@ uint16_t blll_trame_annonce(
     return BLLL_ANNONCE_TAILLE;
 }
 
+uint16_t blll_trame_lire_ttl(const uint8_t *trame)
+{
+    return (uint16_t)(((uint16_t)trame[4] << 8) | (uint16_t)trame[5]);
+}
+
 BLLL_LECTURE blll_trame_lire(const uint8_t *trame, uint16_t longueur,
     uint8_t *fonction, uint32_t *vmac, const uint8_t **npdu,
     uint16_t *npdu_longueur)
@@ -163,7 +168,7 @@ BLLL_LECTURE blll_trame_lire_montante(const uint8_t *trame, uint16_t longueur,
     *fonction = trame[0];
     *source = auteur;
     if (trame[0] == BLLL_FONCTION_ANNONCE) {
-        /* La durée T ne servira qu'à la purge, pas encore écrite */
+        /* La durée T se lit par blll_trame_lire_ttl */
         *npdu = NULL;
         *npdu_longueur = 0;
     } else {

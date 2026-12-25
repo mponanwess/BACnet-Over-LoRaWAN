@@ -6,7 +6,7 @@
  * le tableau des priorités (19.2), Polarity et Out_Of_Service. bo.c ne
  * prévient la plate-forme qu'aux écritures de Present_Value, et pas quand
  * Polarity change ou qu'Out_Of_Service repasse à FALSE ; sortie_tache
- * recalcule donc l'état physique à chaque tour de boucle (12.7, p. 197-199) :
+ * recalcule donc l'état physique à chaque tour de boucle (12.7, p. 197-200) :
  * - Table 12-9 : en NORMAL, ACTIVE donne ON ; en REVERSE, ACTIVE donne OFF ;
  * - Out_Of_Service TRUE : Present_Value est découplée de la sortie physique
  *   et Polarity n'a plus d'effet ; la sortie garde son état.

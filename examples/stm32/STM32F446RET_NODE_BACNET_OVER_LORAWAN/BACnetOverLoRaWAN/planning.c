@@ -43,7 +43,8 @@
  * démarrage, il reçoit un planning de démonstration : du lundi au
  * vendredi, ACTIVE de 08:00 à 18:00, et un jour particulier qui désigne le
  * Calendar 1 (les jours fériés, calendrier.c), INACTIVE dès 00:00, à la
- * priorité 16, la plus basse : tout jour particulier ajouté l'emporte.
+ * priorité 16, la plus basse : un jour particulier ajouté de priorité 1 à
+ * 15 l'emporte ; à 16, c'est celui-ci, d'index 1 (12.24.8).
  * Pas encore traité : l'écriture à l'entrée dans l'Effective_Period
  * (12.24.6), qui vaut par défaut « toujours ».
  * @author mponanwess <mponanwess@icloud.com>
@@ -74,7 +75,7 @@
 #define PLANNING_NOM "PLANNING-1"
 #endif
 #ifndef PLANNING_DESCRIPTION
-#define PLANNING_DESCRIPTION "Planning hebdomadaire de la sortie"
+#define PLANNING_DESCRIPTION "Planning de la sortie"
 #endif
 
 /* Priority_For_Writing (12.24.11), 16 par défaut comme schedule.c */
@@ -247,6 +248,15 @@ static bool verifier_entree(const BACNET_TIME_VALUE *entree, void *contexte)
     struct jour *jour = contexte;
     unsigned i;
 
+    /* « The time portion of each BACnetTimeValue shall contain a specific
+       time » (12.24.7, p. 310) : ni joker (X'FF') ni champ hors plage
+       (heure 0..23, minute 0..59, seconde 0..59, centième 0..99, 21,
+       p. 881) ; schedule.c accepte les deux */
+    if (entree->Time.hour > 23U || entree->Time.min > 59U ||
+        entree->Time.sec > 59U || entree->Time.hundredths > 99U) {
+        jour->erreur = ERROR_CODE_VALUE_OUT_OF_RANGE;
+        return false;
+    }
     jour->erreur = verifier_valeur(&entree->Value);
     if (jour->erreur != ERROR_CODE_SUCCESS) {
         return false;
@@ -296,23 +306,32 @@ static BACNET_ERROR_CODE verifier_semaine(
     return ERROR_CODE_SUCCESS;
 }
 
-/* L'Exception_Schedule reçu, tout le tableau ou un élément : la première
-   erreur de valeur, d'heure, de forme de date ou de référence ; un codage
-   invalide, une EventPriority hors de 1..16 et un tableau trop grand sont
-   laissés à schedule.c (special_event.c, VALUE_OUT_OF_RANGE pour les deux
-   derniers) */
+/* L'Exception_Schedule reçu, tout le tableau, un élément ou la taille : la
+   première erreur de valeur, d'heure, de forme de date ou de référence, ou
+   plus d'éléments que le nœud n'en garde ; un codage invalide et une
+   EventPriority hors de 1..16 sont laissés à schedule.c (special_event.c,
+   VALUE_OUT_OF_RANGE pour la seconde) */
 static BACNET_ERROR_CODE verifier_exceptions(
     const uint8_t *apdu, int taille, BACNET_ARRAY_INDEX index)
 {
     BACNET_SPECIAL_EVENT_ENTRY evenement = { 0 };
     BACNET_OBJECT_TYPE type = OBJECT_NONE;
+    BACNET_UNSIGNED_INTEGER nombre = 0;
     uint32_t instance = 0;
     struct jour jour;
     unsigned numero;
     int position = 0;
     int len;
 
+    /* Plus de BACNET_EXCEPTION_SCHEDULE_SIZE éléments : « There is not
+       enough space to store the new value » (15.9.1.3, p. 753), et non le
+       VALUE_OUT_OF_RANGE de schedule.c */
     if (index == 0) {
+        if (bacnet_unsigned_application_decode(
+                apdu, (uint32_t)taille, &nombre) > 0 &&
+            nombre > BACNET_EXCEPTION_SCHEDULE_SIZE) {
+            return ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
+        }
         return ERROR_CODE_SUCCESS;
     }
     for (numero = 0;
@@ -341,6 +360,9 @@ static BACNET_ERROR_CODE verifier_exceptions(
         if (index != BACNET_ARRAY_ALL) {
             break;
         }
+    }
+    if (index == BACNET_ARRAY_ALL && position < taille) {
+        return ERROR_CODE_NO_SPACE_TO_WRITE_PROPERTY;
     }
     return ERROR_CODE_SUCCESS;
 }
@@ -374,6 +396,21 @@ static bool null_seul(const BACNET_WRITE_PROPERTY_DATA *wp_data)
     return len > 0 && len == wp_data->application_data_len;
 }
 
+/* Un NULL à un index au-delà du tableau n'est pas sans effet : c'est une
+   autre erreur (« if no other error conditions exist », 15.9.2, p. 753 ;
+   INVALID_ARRAY_INDEX, 15.9.1.3) */
+static bool null_dans_tableau(
+    BACNET_WRITE_PROPERTY_DATA *wp_data, BACNET_ARRAY_INDEX taille)
+{
+    if (wp_data->array_index != BACNET_ARRAY_ALL &&
+        wp_data->array_index > taille) {
+        wp_data->error_class = ERROR_CLASS_PROPERTY;
+        wp_data->error_code = ERROR_CODE_INVALID_ARRAY_INDEX;
+        return false;
+    }
+    return true;
+}
+
 bool planning_ecrire(BACNET_WRITE_PROPERTY_DATA *wp_data)
 {
     BACNET_PRIMITIVE_DATA_VALUE valeur = { 0 };
@@ -384,14 +421,15 @@ bool planning_ecrire(BACNET_WRITE_PROPERTY_DATA *wp_data)
     switch (wp_data->object_property) {
         case PROP_WEEKLY_SCHEDULE:
             if (null_seul(wp_data)) {
-                return true;
+                return null_dans_tableau(wp_data, BACNET_WEEKLY_SCHEDULE_SIZE);
             }
             erreur = verifier_semaine(wp_data->application_data,
                 wp_data->application_data_len, wp_data->array_index);
             break;
         case PROP_EXCEPTION_SCHEDULE:
             if (null_seul(wp_data)) {
-                return true;
+                return null_dans_tableau(wp_data,
+                    Schedule_Exception_Schedule_Count(wp_data->object_instance));
             }
             erreur = verifier_exceptions(wp_data->application_data,
                 wp_data->application_data_len, wp_data->array_index);
@@ -430,8 +468,11 @@ bool planning_ecrire(BACNET_WRITE_PROPERTY_DATA *wp_data)
                 erreur = len < 0 ? ERROR_CODE_INVALID_DATA_ENCODING
                                  : ERROR_CODE_INVALID_DATA_TYPE;
             } else if (priorite < BACNET_MIN_PRIORITY ||
-                priorite > BACNET_MAX_PRIORITY) {
-                /* Unsigned(1..16), tableau 12-28 */
+                priorite > BACNET_MAX_PRIORITY || priorite == 6U) {
+                /* Unsigned(1..16), tableau 12-28 ; la priorité 6 est
+                   réservée au minimum on/off et « may not be used for other
+                   purposes in any object » (19.2, p. 810) : bo.c refuserait
+                   chaque écriture du planning */
                 erreur = ERROR_CODE_VALUE_OUT_OF_RANGE;
             } else {
                 Priorite = (uint8_t)priorite;

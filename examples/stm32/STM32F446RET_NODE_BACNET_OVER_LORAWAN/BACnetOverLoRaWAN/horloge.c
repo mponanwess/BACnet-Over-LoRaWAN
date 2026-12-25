@@ -13,7 +13,8 @@
  *   celle d'une TimeSynchronization (heure locale), devient la référence
  *   telle quelle : la carte n'a pas de fuseau, UTC_Offset vaut 0.
  * - Le temps écoulé est compté sur 32 bits (mstimer_now) : une heure reçue
- *   tient 49 jours ; le routeur la redonne chaque jour.
+ *   tient 49 jours. Le nœud la redemande au réseau chaque jour
+ *   (BLLL_HEURE_PERIODE, lib/blll/blll.c), et un client peut la redonner.
  * @author mponanwess <mponanwess@icloud.com>
  * @date 2026
  * @copyright SPDX-License-Identifier: GPL-2.0-or-later WITH GCC-exception-2.0

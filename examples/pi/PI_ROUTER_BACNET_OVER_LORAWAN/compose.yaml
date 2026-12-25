@@ -13,7 +13,8 @@ services:
     command: ["9001"]
     environment:
       BACNET_IFACE: eth0
-      # Fuseau de l'heure donnée aux nœuds (TimeSynchronization, heure locale)
+      # Fuseau de l'heure locale du routeur (Local_Time), et de celle qu'il
+      # donne aux nœuds s'il est construit avec ROUTEUR_HEURE
       TZ: ${ROUTEUR_TZ:-Europe/Paris}
       TTN_MQTT_HOST: ${TTN_MQTT_HOST}
       TTN_MQTT_USER: ${TTN_MQTT_USER}

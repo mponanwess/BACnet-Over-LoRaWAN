@@ -43,7 +43,7 @@
 #define CALENDRIER_NOM "CALENDRIER-1"
 #endif
 #ifndef CALENDRIER_DESCRIPTION
-#define CALENDRIER_DESCRIPTION "Jours fériés à date fixe"
+#define CALENDRIER_DESCRIPTION "Jours fériés à date fixe en France"
 #endif
 /* Le nombre d'entrées gardées dans Date_List */
 #ifndef CALENDRIER_DATES_MAX

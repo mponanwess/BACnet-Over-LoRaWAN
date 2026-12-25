@@ -7,6 +7,12 @@
  * reconstitue ; ni l'un ni l'autre n'envoie rien : la BLLL et le hub les
  * appellent autour de leur accès.
  *
+ * Ce profil n'est pas celui de RFC 9011 (ACK-on-Error en montée, ACK-Always
+ * en descente adressée, §5.6) : il n'en reprend que les FPorts 20 et 21
+ * (§5.2). RFC 9011 §5.2 demande d'implémenter au moins ses paramètres, ce
+ * que la BLLL ne fait pas : une passerelle SCHC qui suit RFC 9011 lirait
+ * mal ces fragments.
+ *
  * Profil de la BLLL :
  * - paquet SCHC = RuleID 22 (non compressé), puis la trame BLLL (RFC 8724
  *   §7.2 ; RFC 9011 §5.1 : le FPort fait partie du message SCHC) ;
@@ -19,9 +25,13 @@
  *   fort en premier), puis la dernière tuile ; chaque fragment porte une
  *   tuile d'au moins 1 octet (§8.4.1.1 ; mot L2 de 1 octet, RFC 9011 §5.6) ;
  * - DTag : différent entre deux paquets d'une même règle dont les envois
- *   peuvent se chevaucher (RFC 8724 §8.2.4) ; il change à chaque paquet
- *   vers un même destinataire, et un fragment resté d'un paquet précédent
- *   est ignoré ;
+ *   peuvent se chevaucher (RFC 8724 §8.2.4) ; chaque émetteur le change à
+ *   chaque paquet vers un même destinataire, et un fragment resté d'un
+ *   paquet précédent est ignoré. Le hub tient un compteur par nœud et un
+ *   pour le groupe : vu d'un nœud, deux paquets qui se suivent peuvent
+ *   porter le même DTag (un adressé puis un de groupe, après un redémarrage
+ *   du hub ou le remplacement de son entrée) ; ils ne se chevauchent pas
+ *   (point suivant), §8.2.4 reste tenu ;
  * - jamais deux paquets fragmentés entrelacés vers un nœud dans le même
  *   sens, adressés ou de groupe (RFC 9011 §5.6) ;
  * - Inactivity Timer de 12 h (RFC 9011 §5.6.3) ;

@@ -10,13 +10,16 @@
  * @copyright SPDX-License-Identifier: MIT
  *
  * Copie de src/bacnet/basic/service/h_rpm.c de bacnet-stack 1.8.0, pour le
- * nœud. Changement : RPM_Encode_Property acceptait une valeur seulement si
- * elle laissait au moins un octet libre (« < max_apdu »), et rendait donc
- * Abort pour une réponse d'exactement Max_APDU octets. 5.4.5.3
- * (CannotSendSegmentedComplexACK, p. 49) n'abandonne que si la réponse
- * dépasse la longueur maximale transmissible ; memcopy, qui sert partout
- * ailleurs dans ce fichier, accepte déjà un remplissage exact
- * (memcopy.c:29). Comparaison passée à « <= ».
+ * nœud. Changement : RPM_Encode_Property accepte une valeur qui remplit
+ * exactement la place restante (« <= max_apdu » au lieu de « < »), comme
+ * memcopy partout ailleurs dans ce fichier (memcopy.c:29). Sans effet sur
+ * une requête bien formée : la balise fermante qui suit toujours la
+ * dernière valeur ne tient plus, et la réponse est l'Abort de l'original
+ * (5.4.5.3, p. 49) ; l'original rend déjà une réponse d'exactement
+ * Max_APDU octets. Seul effet : quand la requête est mal formée après
+ * cette valeur, la lecture va jusqu'à l'erreur et la réponse est Reject,
+ * comme le veut le contrôle de syntaxe qui précède l'exécution (20.1.8,
+ * p. 836), au lieu d'Abort.
  */
 #include <stddef.h>
 #include <stdint.h>
